@@ -104,7 +104,7 @@ def rango(categoria: str) -> int:
 def pendientes(oficina) -> dict:
     """Conteos por categoría: lo que espera, lo que se está haciendo y lo que tiene problema."""
     from . import canales  # noqa: F401
-    p = {c: {"produccion": 0, "revision": 0, "error": 0, "ideas": 0, "detalle": []} for c in CATEGORIAS}
+    p = {c: {"produccion": 0, "revision": 0, "error": 0, "ideas": 0, "en_fila_youtube": 0, "detalle": []} for c in CATEGORIAS}
     with oficina.lock:
         proyectos = list(oficina.proyectos.values())
         ideas = list(oficina.propuestas)
@@ -112,6 +112,9 @@ def pendientes(oficina) -> dict:
         c = categoria_canal(x.get("canal"))
         if x["estado"] in ("produccion", "publicando"):
             p[c]["produccion"] += 1
+        elif x["estado"] == "revision" and x.get("cupo"):  # ⏳ ya aprobado: solo espera el límite diario de YouTube
+            p[c]["en_fila_youtube"] += 1
+            p[c]["detalle"].append(f"{x['titulo']} (aprobado, en fila de YouTube)")
         elif x["estado"] in ("revision", "error"):
             p[c][x["estado"]] += 1
             p[c]["detalle"].append(f"{x['titulo']} ({x['estado']}{': ' + str(x.get('error'))[:80] if x.get('error') else ''})")

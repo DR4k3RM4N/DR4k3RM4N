@@ -407,7 +407,7 @@ class Oficina:
                 trabajando = [t for t in self.tareas if t["proyecto"] == p["id"] and t["estado"] == "trabajando"]
                 quien = ", ".join(f"{self.agentes[t['agente']]['nombre']} ({t['accion'].lower()})" for t in trabajando)
                 lineas.append(f"🎞️ *{p['titulo']}*: {quien or 'pasando de un escritorio a otro'}")
-            revision = [p["titulo"] for p in self.proyectos.values() if p["estado"] == "revision"]
+            revision = [p["titulo"] for p in self.proyectos.values() if p["estado"] == "revision" and not p.get("cupo")]
             errores = [p["titulo"] for p in self.proyectos.values() if p["estado"] == "error"]
             ideas = len(self._pendientes())
             gasto = self._resumen_gasto()
@@ -604,7 +604,7 @@ class Oficina:
             elif tipo == "estado":
                 partes.append(self._resumen_estado())
             elif tipo == "pendientes":
-                revision = [p["titulo"] for p in self.proyectos.values() if p["estado"] == "revision"]
+                revision = [p["titulo"] for p in self.proyectos.values() if p["estado"] == "revision" and not p.get("cupo")]
                 partes.append("💡 *Ideas:*\n" + self._lista_ideas()
                               + ("\n\n👀 *Para revisar en la oficina:* " + ", ".join(revision) if revision else ""))
         texto = "\n\n".join(x for x in partes if x) or "👍"

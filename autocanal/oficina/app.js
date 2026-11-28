@@ -14,6 +14,9 @@
                       no_concluyente: ["SIN PRUEBAS", "gris"], tema: ["TEMA LIBRE", "amarillo"] };
   const ESTADO_PROY = { produccion: "En producción", revision: "Espera tu revisión", publicando: "Publicando",
                         publicado: "Publicado", error: "Con problema", descartado: "Descartado" };
+  // ⏳ ya aprobado, solo espera el límite diario de subidas de YouTube (por dentro sigue en «revision» + cupo)
+  const etiquetaEstado = (p) => (p.estado === "revision" && p.cupo ? "En fila para YouTube" : ESTADO_PROY[p.estado] || p.estado);
+  const pistaCupo = (p) => (p.estado === "revision" && p.cupo ? `<p class="pista">⏳ YouTube llegó al límite de subidas de este canal por hoy. Lo subo solo; próximo intento ${hora(p.cupo.reintento)}.</p>` : "");
 
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const dinero = (usd) => (usd > 0 && usd < 0.01 ? "<$0.01" : `$${(usd || 0).toFixed(2)}`);
@@ -90,7 +93,7 @@
     panel("resultados", pintarResultados);
   }
   function contarBandeja() { // el numerito de la pestaña siempre al día, aunque no esté abierta
-    const total = estado.propuestas.length + estado.proyectos.filter((p) => p.estado === "revision" || p.estado === "error").length;
+    const total = estado.propuestas.length + estado.proyectos.filter((p) => (p.estado === "revision" && !p.cupo) || p.estado === "error").length;
     $("#cuenta").hidden = !total;
     $("#cuenta").textContent = total;
   }
@@ -98,7 +101,8 @@
   // ---------- bandeja ----------
   function pintarBandeja() {
     const ideas = estado.propuestas;
-    const revisar = estado.proyectos.filter((p) => p.estado === "revision");
+    const revisar = estado.proyectos.filter((p) => p.estado === "revision" && !p.cupo);
+    const enFila = estado.proyectos.filter((p) => p.estado === "revision" && p.cupo); // ⏳ ya aprobados
     const errores = estado.proyectos.filter((p) => p.estado === "error");
     const total = ideas.length + revisar.length + errores.length;
     $("#cuenta").hidden = !total;
@@ -124,6 +128,15 @@
             <button class="btn btn-primario" data-proy="${esc(p.id)}" data-accion="reintentar">Reintentar</button>
             <button class="btn" data-proy="${esc(p.id)}" data-accion="descartar">Descartar</button>
           </div>
+        </article>`;
+    }
+    if (enFila.length) {
+      html += `<h3 class="seccion">⏳ En fila para YouTube (ya aprobados)</h3>`;
+      for (const p of enFila) html += `
+        <article class="tarjeta">
+          <h4>${esc(p.titulo)}${chipCanal(p.canal)}</h4>
+          <p class="pista">próximo intento ${hora(p.cupo.reintento)}</p>
+          <button class="btn ancho" data-revisar="${esc(p.id)}">Ver video</button>
         </article>`;
     }
     html += `<h3 class="seccion">Ideas de Paola ${ideas.length ? `<span class="sub">¿qué opinas?</span>` : ""}
@@ -327,8 +340,9 @@
       const pub = p.publicado ? `<div class="enlaces"><a href="${esc(p.publicado.youtube)}" target="_blank" rel="noopener">▶ YouTube</a>
         ${p.publicado.blog?.link ? `<a href="${esc(p.publicado.blog.link)}" target="_blank" rel="noopener">✎ Blog</a>` : ""}</div>` : "";
       return `<article class="tarjeta">
-        <div class="cabeza"><h4>${esc(p.titulo)}${chipCanal(p.canal)}</h4><span class="chip chip-estado-${esc(p.estado)}">${esc(ESTADO_PROY[p.estado] || p.estado)}</span></div>
+        <div class="cabeza"><h4>${esc(p.titulo)}${chipCanal(p.canal)}</h4><span class="chip chip-estado-${esc(p.estado)}">${esc(etiquetaEstado(p))}</span></div>
         <ol class="pasos">${pasos}</ol>${pub}
+        ${pistaCupo(p)}
         ${(estado.tareas || []).filter((t) => t.proyecto === p.id && t.estado === "trabajando" && t.paso).map((t) =>
           `<p class="en-curso">${esc(agentes[t.agente]?.nombre || t.agente)}: ${esc(t.paso)}${t.avance ? ` · ${Math.round(t.avance * 100)}%` : ""}</p>`).join("")}
         ${p.estado === "publicado" && p.publicado?.programado_utc && !p.publicado.desprogramado && new Date(p.publicado.programado_utc) > new Date()
@@ -608,6 +622,7 @@
     const editable = p.estado === "revision";
     $("#modal-cuerpo").innerHTML = `
       <h2 id="modal-titulo">${esc(p.titulo)}</h2>
+      ${p.estado === "revision" && p.cupo ? `<p><span class="chip">${esc(etiquetaEstado(p))}</span></p>${pistaCupo(p)}` : ""}
       <div class="revision">
         <div class="medios">
           ${d.video ? `<video src="${esc(d.video)}" controls preload="metadata" poster="${esc(d.miniatura || "")}"></video>` : "<p>Sin video</p>"}
@@ -1193,7 +1208,6 @@
         <ol class="pasos-shop">${ETAPAS_TT.filter(([e]) => !["video", "portada"].includes(e) || p.etapas?.[e]).map(([e, txt]) => `<li class="${esc(p.etapas?.[e] || "")}">${esc(txt)}</li>`).join("")}</ol>
         ${p.clips && !p.videos ? `<p class="pista">📤 ${p.clips} clip(s) subido(s)</p>` : ""}
         ${p.guion_id ? `<p class="pista">${esc(FORMATO_TT[p.formato] || p.formato || "")} · 🪝 ${p.gancho && p.gancho !== "todos" ? `Gancho ${esc(p.gancho)}` : "Los 3 ganchos"} · <code>${esc(p.guion_id)}</code></p>` : ""}
-        ${p.cupo ? `<p class="pista">⏳ En fila: YouTube llegó al límite de subidas de este canal por hoy. Lo subo solo; próximo intento ${hora(p.cupo.reintento)}.</p>` : ""}
       ${p.error ? `<p class="error">${esc(p.error)}</p>` : ""}
         ${p.costo ? `<div class="costo">💰 ${dinero(p.costo)}</div>` : ""}
         <div class="fila">

@@ -148,7 +148,7 @@ def interpretar(texto: str, ideas: list[dict], proyectos: list[dict], canales: l
     contexto = {
         "ideas_pendientes": [{"numero": p.get("num", i), "titulo": p["titulo"], "video": p.get("angulo", "")} for i, p in enumerate(ideas, 1)],
         "videos (del más nuevo al más viejo)": [
-            {"numero": i, "titulo": p["titulo"], "estado": p["estado"], "canal": nombres.get(p.get("canal") or "principal", p.get("canal") or "principal"),
+            {"numero": i, "titulo": p["titulo"], "estado": "aprobado, en fila de YouTube" if p.get("cupo") and p["estado"] == "revision" else p["estado"], "canal": nombres.get(p.get("canal") or "principal", p.get("canal") or "principal"),
              "fecha": fecha(p), "en_youtube": bool((p.get("publicado") or {}).get("youtube"))}
             for i, p in enumerate(proyectos[:40], 1)],
         "canales": [{"id": c["id"], "nombre": c.get("nombre")} for c in canales or []],
