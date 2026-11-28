@@ -20,5 +20,10 @@ contextBridge.exposeInMainWorld('app', {
   onPipAudio: on('pip-audio'),
   // TV
   cast: () => ipcRenderer.invoke('cast'),
+  // Asistente de producción
+  assistantGetConfig: () => ipcRenderer.invoke('assistant:getConfig'),
+  assistantSetConfig: (p) => ipcRenderer.invoke('assistant:setConfig', p),
+  assistantTranscribe: (p) => ipcRenderer.invoke('assistant:transcribe', p),
+  assistantQuestions: (p) => ipcRenderer.invoke('assistant:questions', p),
   info: ipcRenderer.sendSync('app-info'),
 });

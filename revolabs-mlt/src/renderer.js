@@ -18,7 +18,10 @@ const els = {
   reloadAll: $('reloadAll'), login: $('login'),
   favToggle: $('favToggle'), favPanel: $('favPanel'), favList: $('favList'),
   favEmpty: $('favEmpty'), favCount: $('favCount'), alertsBox: $('alertsBox'), ghost: $('dragGhost'),
+  assistantPanel: $('assistantPanel'), assistantBtn: $('assistantTogglePanel'),
 };
+// Campos donde se escribe texto: ahí no deben funcionar los atajos de una tecla.
+const isTypingIn = (el) => !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 
 let state = load();
 const audible = new Set(); // usuarios que se están escuchando
@@ -29,7 +32,7 @@ const tiles = new Map();   // usuario -> { el, webview, statusEl, armed, alerted
 
 // ---------- Datos guardados ----------
 function load() {
-  const base = { lives: [], favorites: [], notes: {}, cols: 'auto', zoom: 'auto', autoReload: '0', alerts: 'all', favOpen: true, view: 'chat', tileView: {}, guides: 'off', tileGuides: {}, autoPip: 'on', audioOut: '', likeRate: 60, v: 5 };
+  const base = { lives: [], favorites: [], notes: {}, cols: 'auto', zoom: 'auto', autoReload: '0', alerts: 'all', favOpen: true, view: 'chat', tileView: {}, guides: 'off', tileGuides: {}, autoPip: 'on', audioOut: '', likeRate: 60, assistantOpen: false, v: 5 };
   try {
     const s = JSON.parse(localStorage.getItem(STORAGE_KEY));
     if (s && Array.isArray(s.lives)) {
@@ -576,6 +579,15 @@ function setFavPanel(open) {
   layout();
 }
 
+// Panel del asistente de producción (la lógica está en live-assistant.js).
+// Al abrirlo o cerrarlo cambia el tamaño de la cuadrícula y el ResizeObserver reacomoda los lives.
+function setAssistantPanel(open) {
+  state.assistantOpen = open;
+  save();
+  els.assistantPanel.hidden = !open;
+  els.assistantBtn.classList.toggle('on', open);
+}
+
 // ---------- Arrastrar y soltar para reordenar ----------
 let drag = null;
 function startDrag(e, user) {
@@ -841,7 +853,7 @@ els.input.addEventListener('input', () => {
 });
 // Ctrl+K o / desde cualquier lugar lleva a la barra de búsqueda.
 document.addEventListener('keydown', (e) => {
-  if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') || (e.key === '/' && e.target.tagName !== 'INPUT')) {
+  if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') || (e.key === '/' && !isTypingIn(e.target))) {
     e.preventDefault();
     focusInput();
   }
@@ -893,6 +905,8 @@ els.muteAll.onclick = toggleAudioAll;
 els.reloadAll.onclick = () => tiles.forEach((_t, u) => { if (u !== LOGIN) reloadLive(u); });
 els.favToggle.onclick = () => setFavPanel(els.favPanel.hidden);
 $('favClose').onclick = () => setFavPanel(false);
+els.assistantBtn.onclick = () => setAssistantPanel(els.assistantPanel.hidden);
+$('assistantClose').onclick = () => setAssistantPanel(false);
 $('favOpenAll').onclick = () => state.favorites.forEach((u) => { if (!tiles.has(u)) addLive(u); });
 $('favCloseAll').onclick = () => [...tiles.keys()].forEach((u) => { if (u !== LOGIN && !isFav(u)) removeLive(u, false); });
 els.login.onclick = () => {
@@ -908,7 +922,7 @@ els.login.onclick = () => {
 // Atajos de teclado (cuando el foco no está en un campo de texto)
 document.addEventListener('keydown', (e) => {
   if (e.key === 'F11') { e.preventDefault(); if (window.app) window.app.toggleFullscreen(); return; }
-  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if (isTypingIn(e.target)) return;
   const users = [...state.lives.map((l) => l.user).filter((u) => tiles.has(u))];
   if (/^[1-9]$/.test(e.key) && users[+e.key - 1]) { toggleAudio(users[+e.key - 1], e.ctrlKey || e.shiftKey); select(users[+e.key - 1]); }
   else if (e.key === 'f' || e.key === 'F') { const u = selectedUser(); if (u) toggleExpand(u); }
@@ -970,7 +984,7 @@ async function likeOnce(user) {
   if (!t || !t.liking) return;
   // Mientras escribes en la app (búsqueda o notas) se pausa, para no quitarte el teclado.
   const ae = document.activeElement;
-  if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'SELECT') && ae !== els.likeRate) return;
+  if (isTypingIn(ae) && ae !== els.likeRate) return;
   // Cada 20 likes se vuelve a ubicar el botón por si la página cambió de lugar.
   if (++t.likeTick % 20 === 0) {
     try { const p = await t.webview.executeJavaScript(FIND_LIKE); if (p) t.likePos = p; else return stopLikes(user, 'ya no encuentro el botón de me gusta'); } catch { return; }
@@ -1154,6 +1168,8 @@ aboutModal.addEventListener('mousedown', (e) => { if (e.target === aboutModal) {
 // ---------- Arranque ----------
 els.favPanel.hidden = !state.favOpen;
 els.favToggle.classList.toggle('on', state.favOpen);
+els.assistantPanel.hidden = !state.assistantOpen;
+els.assistantBtn.classList.toggle('on', state.assistantOpen);
 state.lives = state.lives.filter((l) => l && l.user && l.user !== LOGIN);
 state.lives.forEach((l) => addLive(l.user));
 setAutoReload();

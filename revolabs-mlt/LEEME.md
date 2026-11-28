@@ -1,6 +1,21 @@
 # RevoLabs MLT · Monitor de Lives de TikTok
 
-Versión **0.5.4** · © 2026 Revo Labs · Uso interno.
+Versión **0.5.5** · © 2026 Revo Labs · Uso interno.
+
+## Novedades de la v0.5.5
+
+- **🎧 Asistente de producción (Windows):** un panel a la derecha que escucha el audio del live, lo transcribe y te muestra una **lista de 5 preguntas para mandar en el chat**. La lista se va renovando según lo que se está hablando. **La app no escribe nada en TikTok:** tú eliges la pregunta y la mandas a mano.
+  - Se abre con el botón **🎧 Asistente** de la barra de arriba.
+  - La primera vez, en **⚙️ Configuración**, pega la clave de **Groq** (transcribe el audio) y la de **Gemini** (arma las preguntas), y describe la marca: qué vende, el tono y los temas a evitar. Pulsa **Guardar**. Las claves se guardan cifradas en tu computadora.
+  - Pulsa **Iniciar escucha**. Clic en una pregunta: se copia, la pegas en el chat del live y pasa a **Ya usadas** para que no se repita. Con **✕** quitas una que no te sirve; tampoco vuelve a salir.
+  - La lista se renueva sola cuando hay plática nueva (cada 30 s como máximo, se puede cambiar) y cuando el live se queda callado. Conserva las preguntas que siguen encajando y cambia las demás; las nuevas se marcan con una raya de color. Con **↻ Actualizar** pides otra lista en cualquier momento.
+  - Mientras tienes el mouse sobre la lista no cambia, para que no se mueva justo cuando vas a elegir.
+  - Escucha lo que suena en la computadora, así que activa el audio (🔊) del live que quieres seguir. La barrita de volumen muestra si está llegando sonido.
+  - Si no se oye nada durante tres renovaciones seguidas, se pausa solo hasta que vuelva el audio, para no gastar de más.
+  - Solo escucha la salida de audio predeterminada de Windows: si mandaste el sonido a otra bocina o a la TV desde la app, el asistente no lo oye.
+  - En Mac todavía no funciona la escucha; **↻ Actualizar** sí funciona con el contexto de marca.
+- **Corrección:** las teclas de atajo (M, T, R, G…) ya no se activan mientras escribes en un cuadro de texto.
+- `build\win-build.cmd`: compila el .exe con doble clic en Windows.
 
 ## Novedades de la v0.5.4
 
@@ -59,9 +74,9 @@ Tu lista de lives, tus notas y tu sesión de las versiones anteriores se conserv
 
 ## Instalar
 
-- **Windows:** extrae `RevoLabs-MLT-0.5.4-Windows.zip` y abre `RevoLabs-MLT-0.5.4.exe`. Si sale "Windows protegió su PC", pulsa "Más información" y luego "Ejecutar de todas formas".
-- **Mac Apple Silicon (M1–M4):** `RevoLabs-MLT-0.5.4-Mac-AppleSilicon.zip`.
-- **Mac Intel:** `RevoLabs-MLT-0.5.4-Mac-Intel.zip`.
+- **Windows:** extrae `RevoLabs-MLT-0.5.5-Windows.zip` y abre `RevoLabs-MLT-0.5.5.exe`. Si sale "Windows protegió su PC", pulsa "Más información" y luego "Ejecutar de todas formas".
+- **Mac Apple Silicon (M1–M4):** `RevoLabs-MLT-0.5.5-Mac-AppleSilicon.zip`.
+- **Mac Intel:** `RevoLabs-MLT-0.5.5-Mac-Intel.zip`.
   La primera vez ve a Ajustes del Sistema → Privacidad y seguridad → "Abrir de todas formas".
 
 ## Para desarrolladores

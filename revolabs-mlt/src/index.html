@@ -74,6 +74,7 @@
         </select>
       </label>
       <button id="login" class="subtle" title="Opcional: inicia sesión una vez y queda guardada">Iniciar sesión</button>
+      <button id="assistantTogglePanel" title="Asistente de producción: lista de preguntas para mandar en el chat, según lo que se habla en el live">🎧 <span class="lbl">Asistente</span></button>
     </div>
     <button id="castBtn" class="cast-btn" title="Ver en la TV (inalámbrico: Miracast / AirPlay)"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M21 3H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2a9 9 0 0 1 9 9h2c0-6.08-4.93-11-11-11z"/></svg><span>TV</span></button>
   </header>
@@ -94,6 +95,58 @@
     </aside>
 
     <main id="grid" class="grid"></main>
+
+    <!-- Asistente de producción: propone preguntas; la persona las manda a mano. No escribe nada en TikTok. -->
+    <aside id="assistantPanel" class="assistant-panel" hidden>
+      <header class="assistant-head">
+        <h3>🎧 Asistente de producción</h3>
+        <button id="assistantClose" class="icon" title="Ocultar panel">✕</button>
+      </header>
+      <div class="assistant-status">
+        <span id="assistantState" data-kind="off">Detenido</span>
+        <button id="assistantToggle" class="primary">Iniciar escucha</button>
+      </div>
+      <div class="assistant-level" title="Volumen que llega. La rayita marca desde dónde cuenta como sonido.">
+        <i id="assistantLevel"></i><b id="assistantThreshold"></b>
+      </div>
+      <p class="assistant-help">Escucha lo que suena en la computadora: activa el audio (🔊) del live que quieres seguir. La lista cambia según lo que se habla. Clic en una pregunta para copiarla y pégala tú en el chat; la app no escribe nada en TikTok.</p>
+      <details id="assistantConfig" class="assistant-config">
+        <summary>⚙️ Configuración</summary>
+        <label>Clave de Groq <small>(transcripción)</small>
+          <input type="password" id="assistantGroq" placeholder="gsk_…" autocomplete="off" spellcheck="false">
+        </label>
+        <label>Clave de Gemini <small>(sugerencias)</small>
+          <input type="password" id="assistantGemini" placeholder="AIza…" autocomplete="off" spellcheck="false">
+        </label>
+        <label>Contexto de marca
+          <textarea id="assistantBrand" rows="4" placeholder="Qué vende la marca, tono, productos a destacar, temas a evitar…"></textarea>
+        </label>
+        <div class="assistant-nums">
+          <label>Silencio para renovar la lista (s)
+            <input type="number" id="assistantSilence" min="3" max="60" value="8">
+          </label>
+          <label>Renovar como máximo cada (s)
+            <input type="number" id="assistantGap" min="10" max="300" value="30">
+          </label>
+        </div>
+        <button id="assistantSave" class="primary">Guardar</button>
+      </details>
+      <p id="assistantMeta" class="assistant-meta">—</p>
+      <section class="assistant-sec assistant-q-sec">
+        <h4><span>Preguntas para el chat <small id="assistantUpdated"></small></span>
+          <button id="assistantRefresh" title="Pedir una lista nueva ahora">↻ Actualizar</button></h4>
+        <p id="assistantQEmpty" class="assistant-empty">Pulsa <b>Iniciar escucha</b> o <b>↻ Actualizar</b> para ver preguntas.</p>
+        <ol id="assistantQuestions" class="assistant-qs"></ol>
+        <details id="assistantUsedBox" class="assistant-used" hidden>
+          <summary>Ya usadas (<span id="assistantUsedCount">0</span>)</summary>
+          <ul id="assistantUsed"></ul>
+        </details>
+      </section>
+      <section class="assistant-sec assistant-transcript-sec">
+        <h4>Transcripción reciente</h4>
+        <div id="assistantTranscript" class="assistant-transcript"></div>
+      </section>
+    </aside>
 
     <div id="empty" class="empty">
       <h2>Sin lives todavía</h2>
@@ -179,6 +232,7 @@
   </div>
 
   <script src="audio-out.js"></script>
+  <script src="live-assistant.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, shell, ipcMain, screen } = require('electron');
+const { app, BrowserWindow, Menu, shell, ipcMain, screen, session, desktopCapturer, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { execFile } = require('child_process');
@@ -217,5 +217,193 @@ app.on('web-contents-created', (_e, contents) => {
   });
 });
 
-app.whenReady().then(createWindow);
+// ---------- Asistente de producción ----------
+// Transcribe el audio de la computadora con Groq y arma con Gemini una lista de preguntas
+// para que el equipo las mande a mano en el chat. La app no escribe nada en TikTok.
+// Las claves se guardan cifradas con el sistema (DPAPI en Windows, Llavero en Mac).
+const GROQ_MODEL = 'whisper-large-v3-turbo';
+const GEMINI_MODEL = 'gemini-2.5-flash-lite'; // se puede cambiar con "geminiModel" en asistente.json
+const assistantFile = () => path.join(app.getPath('userData'), 'asistente.json');
+function loadAssistant() {
+  try { return JSON.parse(fs.readFileSync(assistantFile(), 'utf8')); } catch { return {}; }
+}
+function saveAssistant(cfg) {
+  fs.writeFileSync(assistantFile(), JSON.stringify(cfg, null, 2));
+}
+function sealKey(v) {
+  if (safeStorage.isEncryptionAvailable()) return { enc: safeStorage.encryptString(v).toString('base64') };
+  return { plain: v };
+}
+function openKey(o) {
+  if (!o) return '';
+  if (typeof o === 'string') return o;
+  try { if (o.enc) return safeStorage.decryptString(Buffer.from(o.enc, 'base64')); } catch { return ''; }
+  return o.plain || '';
+}
+const mask = (k) => (k ? '••••' + k.slice(-4) : '');
+// Convierte la respuesta de error de Groq o Gemini en un mensaje entendible.
+async function apiError(name, res) {
+  let detail = '';
+  try { const j = await res.json(); detail = (j.error && (j.error.message || j.error)) || ''; } catch {}
+  if (res.status === 401 || res.status === 403) return new Error(`${name}: la clave no es válida o no tiene permiso.`);
+  if (res.status === 429) return new Error(`${name}: se alcanzó el límite de uso. Espera un momento.`);
+  if (res.status === 404) return new Error(`${name}: el modelo ya no está disponible (${String(detail).slice(0, 160)}).`);
+  return new Error(`${name} ${res.status}: ${String(detail).slice(0, 200)}`);
+}
+
+ipcMain.handle('assistant:getConfig', () => {
+  const c = loadAssistant();
+  const groq = openKey(c.groqKey), gemini = openKey(c.geminiKey);
+  return {
+    groqKey: mask(groq),
+    geminiKey: mask(gemini),
+    hasGroq: !!groq,
+    hasGemini: !!gemini,
+    brandContext: c.brandContext || '',
+    silenceSec: c.silenceSec || 8,
+    gapSec: c.gapSec || 30,
+  };
+});
+
+ipcMain.handle('assistant:setConfig', (_e, p) => {
+  const c = loadAssistant();
+  // Si el campo sigue mostrando la clave enmascarada (••••1234) se deja igual; si se borró, se quita.
+  for (const k of ['groqKey', 'geminiKey']) {
+    const v = typeof p[k] === 'string' ? p[k].trim() : null;
+    if (v === null || v.startsWith('••')) continue;
+    if (v) c[k] = sealKey(v); else delete c[k];
+  }
+  if (typeof p.brandContext === 'string') c.brandContext = p.brandContext.slice(0, 4000);
+  if (Number.isFinite(p.silenceSec)) c.silenceSec = p.silenceSec;
+  if (Number.isFinite(p.gapSec)) c.gapSec = p.gapSec;
+  saveAssistant(c);
+  return { ok: true };
+});
+
+ipcMain.handle('assistant:transcribe', async (_e, { bytes }) => {
+  const key = openKey(loadAssistant().groqKey);
+  if (!key) throw new Error('Falta la clave de Groq (⚙️ Configuración).');
+  const form = new FormData();
+  form.append('file', new Blob([bytes], { type: 'audio/webm' }), 'audio.webm');
+  form.append('model', GROQ_MODEL);
+  form.append('language', 'es');
+  form.append('temperature', '0');
+  form.append('response_format', 'json');
+  const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${key}` },
+    body: form,
+    signal: AbortSignal.timeout(45000),
+  });
+  if (!res.ok) throw await apiError('Groq', res);
+  const data = await res.json();
+  return { text: String(data.text || '').trim() };
+});
+
+// Pide a Gemini la lista de preguntas para el chat. Conserva las que siguen encajando con lo que
+// se habla, cambia las demás y nunca repite las que ya se usaron.
+const QUESTION_COUNT = 5;
+const REASONS = {
+  start: 'Empieza la escucha: arma la primera lista.',
+  context: 'La plática avanzó: actualiza la lista según lo último que se dijo.',
+  silence: (s) => `El live lleva ${s} s en silencio: prioriza preguntas fáciles de responder que reactiven la plática.`,
+  manual: 'El equipo pidió una lista nueva: cambia la mayoría de las preguntas.',
+};
+const cleanQuestion = (t) => String(t || '').trim()
+  .replace(/^\s*(?:\d+\s*[.)-]|[-•*])\s*/, '')
+  .replace(/^(pregunta|sugerencia)\s*:\s*/i, '')
+  .replace(/^["“'«]+|["”'»]+$/g, '')
+  .trim();
+function parseQuestions(raw) {
+  let list;
+  try {
+    const j = JSON.parse(raw);
+    list = Array.isArray(j) ? j : (j.questions || j.preguntas || []);
+  } catch {
+    list = raw.split('\n');
+  }
+  const seen = new Set();
+  return list
+    .map((x) => cleanQuestion(typeof x === 'string' ? x : x && (x.text || x.pregunta)))
+    .filter((q) => q.length > 2 && !seen.has(q.toLowerCase()) && seen.add(q.toLowerCase()))
+    .slice(0, QUESTION_COUNT);
+}
+
+ipcMain.handle('assistant:questions', async (_e, { reason, silenceSec, transcript, current, avoid }) => {
+  const c = loadAssistant();
+  const key = openKey(c.geminiKey);
+  if (!key) throw new Error('Falta la clave de Gemini (⚙️ Configuración).');
+  const brand = (c.brandContext || '').trim() || 'Sin contexto de marca.';
+  const bullets = (arr) => (arr || []).slice(0, 40).map((s) => '- ' + s).join('\n') || '(ninguna)';
+  const system = `Eres parte del equipo de producción de un live de TikTok. Preparas preguntas que una persona del equipo escribirá a mano en el chat del live para que el host las responda y la plática siga viva. Tú no publicas nada: solo propones.
+
+Contexto de marca:
+${brand}
+
+Reglas:
+- Devuelve exactamente ${QUESTION_COUNT} preguntas distintas entre sí.
+- Cada una de máximo 100 caracteres, escrita como la pondría un espectador real en el chat: natural y breve, sin hashtags, como mucho un emoji.
+- Mezcla tipos: sobre el producto (precio, tallas, envío, cómo se usa), sobre lo que el host acaba de decir, y alguna más abierta o personal.
+- Básate en lo que se está hablando ahora (lo último de la transcripción pesa más); si no hay transcripción, usa el contexto de marca.
+- Nada de spam, de "sígueme" ni frases de bot.
+- Nunca repitas ni parafrasees una pregunta ya usada o descartada.
+- De la lista actual, conserva tal cual las que sigan encajando y reemplaza las que ya no.`;
+  const why = reason === 'silence' ? REASONS.silence(silenceSec) : (REASONS[reason] || REASONS.context);
+  const user = `${why}
+
+Lista actual:
+${bullets(current)}
+
+Ya usadas o descartadas (no repetir):
+${bullets(avoid)}
+
+Transcripción reciente (lo último es lo más nuevo):
+"""
+${String(transcript || '').slice(-3000) || '(sin audio todavía)'}
+"""
+
+Devuelve solo un arreglo JSON con ${QUESTION_COUNT} textos.`;
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${c.geminiModel || GEMINI_MODEL}:generateContent`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: system }] },
+      contents: [{ role: 'user', parts: [{ text: user }] }],
+      generationConfig: {
+        temperature: 0.9,
+        maxOutputTokens: 800,
+        responseMimeType: 'application/json',
+        responseSchema: { type: 'ARRAY', items: { type: 'STRING' } },
+      },
+    }),
+    signal: AbortSignal.timeout(30000),
+  });
+  if (!res.ok) throw await apiError('Gemini', res);
+  const data = await res.json();
+  const parts = (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
+  const questions = parseQuestions(parts.map((p) => p.text || '').join('').trim());
+  if (!questions.length) throw new Error('Gemini no devolvió preguntas. Intenta ↻ Actualizar.');
+  return { questions };
+});
+
+// Captura de audio del asistente: Windows entrega el sonido de todo el sistema (loopback).
+// Solo se responde a la página de la app; los lives de TikTok usan otra sesión y no pueden pedirlo.
+function allowSystemAudio() {
+  session.defaultSession.setDisplayMediaRequestHandler(async (req, callback) => {
+    try {
+      const url = (req.frame && req.frame.url) || '';
+      if (!url.startsWith('file:')) return callback({});
+      const sources = await desktopCapturer.getSources({ types: ['screen'] });
+      if (!sources.length) return callback({});
+      callback({ video: sources[0], audio: 'loopback' });
+    } catch {
+      callback({});
+    }
+  });
+}
+
+app.whenReady().then(() => {
+  allowSystemAudio();
+  createWindow();
+});
 app.on('window-all-closed', () => app.quit());

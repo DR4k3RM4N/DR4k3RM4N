@@ -1,6 +1,6 @@
 # RevoLabs MLT: contexto del proyecto
 
-Este documento resume el código de **RevoLabs MLT** (Monitor de Lives de TikTok, versión 0.5.4) para que cualquier persona o IA pueda seguir trabajando en él.
+Este documento resume el código de **RevoLabs MLT** (Monitor de Lives de TikTok, versión 0.5.5) para que cualquier persona o IA pueda seguir trabajando en él.
 
 ## Qué es
 
@@ -11,11 +11,13 @@ Es una app de escritorio para Windows y Mac, hecha con **Electron 33**, que mues
 | Archivo | Qué hace |
 |---|---|
 | `main.js` | Proceso principal. Crea la ventana, abre las ventanas flotantes (siempre encima), maneja el botón de TV (Win+K / ajustes de pantalla en Mac), el parpadeo de alertas en la barra de tareas y la pantalla completa. Usa `userData` = "Monitor de Lives TikTok" para conservar los datos de versiones viejas. |
-| `preload.js` | Expone `window.app` a la página: focusMain, attention, pipOpen/pipClose, cast, setFullscreen, info. |
+| `preload.js` | Expone `window.app` a la página: focusMain, attention, pipOpen/pipClose, cast, setFullscreen, info y los cuatro `assistant*` del asistente. |
 | `src/index.html` | Interfaz principal: barra de herramientas, panel de favoritas, cuadrícula, ventanas emergentes (Acerca de, TV, confirmación) y el HUD del modo TV. |
 | `src/renderer.js` | Toda la lógica de la ventana principal (ver abajo). |
 | `src/styles.css` | Estilos, tema oscuro, responsive (media y container queries), modo TV. |
 | `src/mini.html` y `src/mini.js` | Ventana flotante de un solo live, con la opción de ver solo el video. |
+| `src/live-assistant.js` | Asistente de producción (panel derecho): captura el audio del sistema, manda pedazos de 30 s a transcribir y mantiene una lista de preguntas que la persona copia y manda a mano. No toca TikTok. |
+| `build/win-build.cmd` | Compila el .exe portable en Windows con doble clic. |
 | `src/audio-out.js` | Quita el silencio que TikTok le pone a su video, elige la salida de audio (setSinkId por nombre) y genera el tono de prueba. |
 | `scripts/afterPack.js` | Hook de electron-builder. En Windows pone el icono y la versión al .exe con `resedit` (sin wine). En Mac firma ad-hoc con `codesign` (solo al compilar en macOS). |
 | `build/icon.png`, `build/icon.ico` | Iconos. |
@@ -40,6 +42,16 @@ Es una app de escritorio para Windows y Mac, hecha con **Electron 33**, que mues
 - **Favoritas**, **guías de encuadre** (dibujadas dentro de la página sobre el video real) y **ventana flotante**, que se abre sola al minimizar.
 - **Modo TV**: pantalla completa, letra grande, reloj, resumen y botón de audio.
 - **Auto-like**: busca el botón de me gusta de TikTok (`FIND_LIKE`) y le da clics reales con `webview.sendInputEvent` (mouseMove + mouseDown + mouseUp). Las coordenadas se multiplican por el zoom de la casilla. Velocidad de 1 a 300 por minuto (`MAX_LIKES_PER_MIN`). Se pausa mientras el usuario escribe en la app.
+
+## Asistente de producción (`live-assistant.js` + `main.js`)
+
+- **Captura:** `getDisplayMedia` en la página; `main.js` responde con `setDisplayMediaRequestHandler` dando `audio: 'loopback'` (sonido de todo el sistema). Loopback solo existe en Windows; en Mac el botón avisa que no está disponible. Solo se acepta la petición si viene de una página `file:` de la app.
+- **Lista de preguntas:** 5 preguntas para el chat, pedidas a Gemini en modo JSON (`assistant:questions`). Se renueva (`refresh`) al empezar la escucha, cuando llega transcripción nueva y tras `silenceSec` de silencio, con un mínimo de `gapSec` entre renovaciones (30 s por defecto). Tras 3 renovaciones por silencio sin oír nada se pausa hasta que vuelva el sonido. Con el mouse sobre la lista no se renueva; si llega una lista nueva se aplica al quitar el mouse.
+- **Usadas y descartadas:** clic en una pregunta la copia y la pasa a "Ya usadas"; ✕ la descarta. Ambas se mandan a Gemini como "no repetir" y además se filtran en la página. A Gemini también se le manda la lista actual para que conserve las que siguen encajando.
+- **Volumen:** cada 100 ms (`setInterval`, para que siga con la app minimizada) se mide el RMS. Por debajo de `RMS_SILENCE` cuenta como silencio.
+- **Transcripción:** cada 30 s se cierra un `MediaRecorder` y se abre otro, para que cada pedazo sea un archivo webm completo (con uno solo y `start(timeslice)`, solo el primer pedazo trae cabecera). Los pedazos sin sonido no se mandan. Groq `whisper-large-v3-turbo`, español.
+- **Modelo de Gemini:** `GEMINI_MODEL` en `main.js`; se puede cambiar sin recompilar con `geminiModel` en el archivo de configuración.
+- **Configuración:** `userData/asistente.json`. Las claves se cifran con `safeStorage`; la página solo recibe `••••` + los últimos 4 caracteres. Las llamadas a Groq y Gemini se hacen en el proceso principal, así las claves nunca llegan a la página.
 
 ## Compilar
 
