@@ -403,6 +403,16 @@ Claude real: se ve muy parecido a sus referencias. Gemini queda como opción (`M
   subir solos. (6) `telegram.enviar_video` (si pesa >48 MB, copia 480p con ffmpeg) + orden `mandar_videos`
   (`director._ultimos_videos`: fraudes/apps de `proyectos`, expedientes de quienmato). (7) /director: «🗑️ Borrar
   todo» en fallas y «🗑️ Borrar todas» en órdenes (solo oculta: `ordenes_vistas_desde`; las reglas siguen viéndolas).
+- **🖼️ Miniaturas v3 y tope 429 de YouTube (28 nov)**: `poner_miniaturas_faltantes` sube máx. 3 por tanda
+  (`MINI_POR_VUELTA`), una tanda por hora sin `forzar` (`oficina.json["mini_tanda"]`), orden: públicos primero y luego
+  `programado`/`publicar_en` más cercano; si sale 429/«too many thumbnails» (`_es_limite`) corta la tanda y guarda
+  `mini_pausa_hasta` (24 h, también con `forzar`; `_poner_miniatura` tampoco intenta). `MINI_VERSION=3`: diseño en
+  `dibujar_miniatura(marca, foto, gancho, numero, destino)`; logos y fotos con relación >1.9 o <0.8 van completas
+  («contain») en la mitad derecha; `_mejor_foto` premia marca + fachada/tienda/avión/producto y castiga <600 px; gancho =
+  renglones de `miniatura_a` juntos cortados en palabra (`_gancho_corto`). Se rehace también la de casos aún sin subir
+  (Gigante v1) y `_poner_miniatura` nunca sube una `mini_v` vieja. Fábrica vieja: `render/miniatura-marca.jpg` (foto
+  de `fabrica/material/fotos` cuyo título diga la marca, si no `fb.buscar_material` en `render/mini-marca`; gancho de
+  `fabrica/guion.json` o `03-publicacion.md`), `fabrica.mini_v=3` y `miniatura_puesta=False` para resubirla.
 
 ## 4. Pendientes y problemas conocidos
 - **✅ RESUELTO (nov 2026)**: plugin 1.3 activo + contraseña de aplicación nueva; `--probar-wordpress` da "FUNCIONA".

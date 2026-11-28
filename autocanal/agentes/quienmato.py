@@ -502,32 +502,80 @@ def _render_servidor(cid: str) -> None:
 
 
 # ---------- 6. miniatura ----------
-MINI_VERSION = 2  # 🖼️ v2: la MARCA grande y su foto (fachada/logo) bien visible; los casos sin publicar se rehacen solos
+MINI_VERSION = 3  # 🖼️ v3: logos y fotos muy anchas/altas completas (sin recortar), foto de la marca mejor elegida, gancho sin cortar palabras
+_CLAVES_FOTO = ("logo", "store", "tienda", "fachada", "storefront", "sign", "letrero", "building", "headquarters", "sucursal")
+_LUGAR_FOTO = ("fachada", "storefront", "store", "tienda", "sucursal", "building", "edificio", "sign", "letrero", "headquarters",
+               "avion", "aircraft", "airplane", "airliner", "plane", "boeing", "airbus", "producto", "product", "camera", "camara")
+_CONECTORES = {"A", "AL", "DE", "DEL", "EN", "Y", "O", "LA", "EL", "LOS", "LAS", "SU", "SUS", "QUE", "CON", "POR", "PARA",
+               "UN", "UNA", "SIN", "MÁS", "MAS"}
 
 
-def _foto_heroe(cid: str, marca: str) -> Path | None:
-    """La foto que mejor dice qué marca es: fachada, tienda, logo o letrero con su nombre; si no, la más grande."""
-    fotos = [(carpeta(cid) / f["archivo"], f) for f in _leer(carpeta(cid) / "material.json", {}).get("fotos") or []]
+def _llano(t: str) -> str:
+    import unicodedata
+    return unicodedata.normalize("NFKD", t or "").encode("ascii", "ignore").decode().lower()
+
+
+def _tiene_marca(texto: str, marca: str) -> bool:
+    """¿El título/descripción de la foto dice el nombre de la marca? (sin acentos; «Toys R Us» = «ToysRUs»)."""
+    nombre, t = _llano(re.sub(r"\(.*?\)", "", marca)).strip(), _llano(texto)
+    if not nombre:
+        return False
+    if nombre in t or nombre.replace(" ", "") in t.replace(" ", ""):
+        return True
+    primera = nombre.split()[0]
+    return len(primera) >= 4 and bool(re.search(rf"\b{re.escape(primera)}\b", t))
+
+
+def _mejor_foto(fotos: list, marca: str, solo_marca: bool = False) -> tuple | None:
+    """De [(ruta, datos)], la que mejor dice qué marca es: su nombre + fachada/tienda/avión/producto gana; las chicas
+    (menos de 600 px de ancho) pierden. Con `solo_marca`, solo las que de verdad dicen la marca (si no, None)."""
+    from PIL import Image
     fotos = [(p, f) for p, f in fotos if p.exists()]
+    if solo_marca:
+        fotos = [(p, f) for p, f in fotos if _tiene_marca(f"{f.get('describe', '')} {f.get('titulo', '')}", marca)]
     if not fotos:
         return None
-    nombre = re.sub(r"\(.*?\)", "", marca).strip().lower()
-    claves = ("logo", "store", "tienda", "fachada", "storefront", "sign", "letrero", "building", "headquarters", "sucursal")
 
     def puntos(x):
         p, f = x
-        texto = f"{f.get('describe', '')} {f.get('archivo', '')} {f.get('titulo', '')}".lower()
-        return ((3 if nombre and nombre.split()[0] in texto else 0) + 2 * any(k in texto for k in claves), p.stat().st_size)
-    return max(fotos, key=puntos)[0]
+        texto = f"{f.get('describe', '')} {f.get('titulo', '')}"
+        llano = _llano(f"{texto} {f.get('archivo', '')}")
+        marca_ok, lugar = _tiene_marca(texto, marca), any(k in llano for k in _LUGAR_FOTO)
+        try:
+            ancho = Image.open(p).size[0]
+        except Exception:  # noqa: BLE001
+            ancho = 0
+        return ((3 if marca_ok else 0) + 2 * any(k in llano for k in _CLAVES_FOTO) + (3 if marca_ok and lugar else 0)
+                - (4 if ancho < 600 else 0), p.stat().st_size)
+    return max(fotos, key=puntos)
 
 
-def _ajustar(d, texto: str, fuente: str, ancho: int, maximo: int, minimo: int):
+def _foto_heroe(cid: str, marca: str) -> tuple | None:
+    """La foto que mejor dice qué marca es (ruta, datos): fachada, tienda, logo o letrero con su nombre; si no, la más grande."""
+    fotos = [(carpeta(cid) / f["archivo"], f) for f in _leer(carpeta(cid) / "material.json", {}).get("fotos") or []]
+    return _mejor_foto(fotos, marca)
+
+
+def _gancho_corto(texto: str, maximo: int = 30) -> str:
+    """Corta el gancho en una palabra completa (nunca a media palabra) y sin dejar colgando «EN», «DE», «Y»…"""
+    salida = []
+    for p in (texto or "").strip().upper().split():
+        if len(" ".join(salida + [p])) > maximo:
+            break
+        salida.append(p)
+    while salida and salida[-1].strip("¿?¡!,.;:-/") in _CONECTORES:
+        salida.pop()
+    return " ".join(salida).rstrip(",;:-/ ")
+
+
+def _ajustar(d, texto: str, fuente: str, ancho: int, maximo: int, minimo: int, renglones: int = 2):
     """El tamaño de letra más grande con el que `texto` cabe en `ancho` (en 1 o 2 renglones)."""
     from PIL import ImageFont
     palabras = texto.split()
     for tam in range(maximo, minimo - 1, -6):
         f = ImageFont.truetype(fuente, tam) if fuente else ImageFont.load_default()
-        opciones = [[texto]] + ([[" ".join(palabras[:i]), " ".join(palabras[i:])] for i in range(1, len(palabras))] if len(palabras) > 1 else [])
+        opciones = [[texto]] + ([[" ".join(palabras[:i]), " ".join(palabras[i:])] for i in range(1, len(palabras))]
+                                if len(palabras) > 1 and renglones > 1 else [])
         for lineas in opciones:
             if all(d.textlength(ln, font=f) <= ancho for ln in lineas):
                 return f, lineas
@@ -535,56 +583,77 @@ def _ajustar(d, texto: str, fuente: str, ancho: int, maximo: int, minimo: int):
     return f, [texto]
 
 
-def paso_miniatura(cid: str, c: dict) -> None:
+def dibujar_miniatura(marca: str, foto: Path | None, gancho: str, numero, destino: Path, describe: str = "") -> None:
+    """🖼️ El diseño del canal: franja «¿QUIÉN MATÓ A…?», la MARCA enorme en amarillo a la izquierda, su foto a la derecha
+    y el gancho en franja roja. Los logos y las fotos muy anchas o muy altas van completas (sin recortar)."""
     from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
-    destino = carpeta(cid) / "miniatura.jpg"
-    if destino.exists():
-        return
-    g = _leer(carpeta(cid) / "guion.json", {})
-    marca = re.sub(r"\s*\(.*?\)", "", c["marca"]).strip().upper()
+    marca = re.sub(r"\s*\(.*?\)", "", marca).strip().upper()
     lienzo = Image.new("RGB", (1280, 720), "#111111")
-    heroe = _foto_heroe(cid, c["marca"])
-    if heroe:
-        im = Image.open(heroe).convert("RGB")
+    if foto:
+        im = Image.open(foto).convert("RGB")
         # fondo: la misma foto, borrosa y oscura, para que no queden huecos
         fondo = im.resize((1280, max(720, int(im.height * 1280 / im.width)))).crop((0, 0, 1280, 720)).filter(ImageFilter.GaussianBlur(18))
         lienzo.paste(ImageEnhance.Brightness(fondo).enhance(0.35))
-        # la foto héroe a la derecha, bien visible (a color, apenas oscurecida)
-        alto = 720
-        anch = int(im.width * alto / im.height)
-        if anch < 760:
-            anch, alto = 760, int(im.height * 760 / im.width)
-        im = ImageEnhance.Brightness(ImageEnhance.Color(im.resize((anch, alto))).enhance(0.9)).enhance(0.85)
-        im = im.crop(((anch - 760) // 2, (alto - 720) // 2, (anch - 760) // 2 + 760, (alto - 720) // 2 + 720))
-        mascara = Image.linear_gradient("L").rotate(90, expand=True).resize((760, 720))  # se desvanece hacia la izquierda
-        mascara = mascara.point(lambda v: min(255, int(v * 2.2)))
-        lienzo.paste(im, (520, 0), mascara)
+        relacion = im.width / im.height
+        if relacion > 1.9 or relacion < 0.8 or "logo" in _llano(f"{describe} {Path(foto).name}"):
+            # logo o foto muy ancha/alta: completa en la mitad derecha (recortada se perdía el nombre, p. ej. «car»)
+            caja_w, caja_h = 640 - 80, 720 - 62 - 18 - 80
+            esc = min(caja_w / im.width, caja_h / im.height)
+            im = im.resize((max(1, int(im.width * esc)), max(1, int(im.height * esc))))
+            lienzo.paste(im, (640 + 40 + (caja_w - im.width) // 2, 62 + 40 + (caja_h - im.height) // 2))
+        else:
+            # la foto héroe a la derecha, bien visible (a color, apenas oscurecida)
+            alto = 720
+            anch = int(im.width * alto / im.height)
+            if anch < 760:
+                anch, alto = 760, int(im.height * 760 / im.width)
+            im = ImageEnhance.Brightness(ImageEnhance.Color(im.resize((anch, alto))).enhance(0.9)).enhance(0.85)
+            im = im.crop(((anch - 760) // 2, (alto - 720) // 2, (anch - 760) // 2 + 760, (alto - 720) // 2 + 720))
+            mascara = Image.linear_gradient("L").rotate(90, expand=True).resize((760, 720))  # se desvanece hacia la izquierda
+            mascara = mascara.point(lambda v: min(255, int(v * 2.2)))
+            lienzo.paste(im, (520, 0), mascara)
     d = ImageDraw.Draw(lienzo)
     fuente = _fuente()
     chica = ImageFont.truetype(fuente, 44) if fuente else ImageFont.load_default()
     d.rectangle([0, 0, 1280, 62], fill="#E63946")
     d.text((36, 6), "¿QUIÉN MATÓ A…?", font=chica, fill="#F5F5F5")
-    numero = str(c.get("numero") or "").zfill(3)
+    numero = str(numero or "").zfill(3)
     if numero.strip("0"):
         d.text((1280 - 36 - d.textlength(f"EXPEDIENTE #{numero}", font=chica), 6), f"EXPEDIENTE #{numero}", font=chica, fill="#F5F5F5")
     # la MARCA, enorme, en la mitad izquierda
     f_marca, lineas = _ajustar(d, marca, fuente, 600, 170, 70)
     alto_linea = int(f_marca.size * 1.05)
-    gancho = next((x for x in g.get("miniatura_a") or [] if x and x.strip().upper() != marca), "")
-    gancho = (gancho.strip().upper()[:26]) if gancho else ""
+    gancho = _gancho_corto(gancho) if gancho and gancho.strip().upper() != marca else ""
     total = alto_linea * len(lineas) + (90 if gancho else 0)
     y = max(110, (720 - total) // 2 + 20)
     for ln in lineas:
         d.text((52 + 6, y + 6), ln, font=f_marca, fill="#000")
         d.text((52, y), ln, font=f_marca, fill="#FFD60A")
         y += alto_linea
-    if gancho:  # una frase corta (la cifra o el gancho), en una franja roja
-        f_g, (g1, *_) = _ajustar(d, gancho, fuente, 580, 58, 34)
+    if gancho:  # una frase corta (la cifra o el gancho), completa en un renglón, en una franja roja
+        f_g, (g1, *_) = _ajustar(d, gancho, fuente, 580, 58, 28, renglones=1)
         ancho_g = int(d.textlength(g1, font=f_g))
         d.rectangle([44, y + 12, 44 + ancho_g + 28, y + 12 + int(f_g.size * 1.25)], fill="#E63946")
         d.text((58, y + 14), g1, font=f_g, fill="#FFFFFF")
     d.rectangle([0, 702, 1280, 720], fill="#FFD60A")
+    Path(destino).parent.mkdir(parents=True, exist_ok=True)
     lienzo.save(destino, quality=92)
+
+
+def _gancho_de(g: dict, marca: str) -> str:
+    """Los renglones de miniatura_a (sin el de la marca) juntos, para que la frase se entienda completa."""
+    marca = re.sub(r"\s*\(.*?\)", "", marca).strip().upper()
+    return " ".join(x.strip() for x in g.get("miniatura_a") or [] if x and x.strip() and x.strip().upper() != marca)
+
+
+def paso_miniatura(cid: str, c: dict) -> None:
+    destino = carpeta(cid) / "miniatura.jpg"
+    if destino.exists():
+        return
+    g = _leer(carpeta(cid) / "guion.json", {})
+    heroe = _foto_heroe(cid, c["marca"])
+    dibujar_miniatura(c["marca"], heroe[0] if heroe else None, _gancho_de(g, c["marca"]), c.get("numero"), destino,
+                      describe=heroe[1].get("describe", "") if heroe else "")
     _poner(cid, mini_v=MINI_VERSION)
     _bitacora(cid, "Miniatura lista (con la marca grande)")
 
@@ -654,16 +723,29 @@ def _poner_miniatura(cid: str) -> bool:
     """🖼️ Sube miniatura.jpg al video ya subido. Si falla, queda anotado y se reintenta después (no frena nada)."""
     c = caso(cid)
     mini = carpeta(cid) / "miniatura.jpg"
-    if not c or not c.get("url") or c.get("miniatura_puesta") or not mini.exists():
+    if not c or not c.get("url") or c.get("miniatura_puesta"):
         return bool(c and c.get("miniatura_puesta"))
+    if (c.get("mini_v") or 1) < MINI_VERSION:  # 🖼️ nunca sube el diseño viejo: se rehace antes
+        try:
+            mini.unlink(missing_ok=True)
+            paso_miniatura(cid, c)
+        except Exception as exc:  # noqa: BLE001
+            _bitacora(cid, f"⚠️ No pude rehacer la miniatura: {str(exc)[:160]}")
+        c = caso(cid)
+    if not mini.exists():
+        return False
     if DEMO or "demo-" in c["url"]:
         _poner(cid, miniatura_puesta=True, miniatura_error=None)
         return True
+    if _mini_en_pausa():  # YouTube dijo «demasiadas miniaturas»: ni se intenta hasta que pase la pausa
+        return False
     from . import youtube
     try:
         youtube.poner_miniatura(c["url"], mini, canal=_canal().get("canal_youtube"))
     except Exception as exc:  # noqa: BLE001
         _poner(cid, miniatura_error=str(exc)[:300], miniatura_intento=time.time())
+        if _es_limite(exc):
+            _pausar_miniaturas(str(exc))
         _bitacora(cid, f"⚠️ No se pudo poner la miniatura en YouTube: {str(exc)[:160]}")
         return False
     _poner(cid, miniatura_puesta=True, miniatura_error=None)
@@ -681,59 +763,184 @@ def _sin_publicar(c: dict) -> bool:
         return False
 
 
-def _miniaturas_fabrica_vieja(forzar: bool) -> tuple[list, dict]:
-    """Los casos que subió la fábrica vieja (Blockbuster, Toys R Us, Forever 21, RadioShack, Kodak…) también."""
-    bien, mal = [], {}
-    if DEMO:
-        return bien, mal
+# 🛑 YouTube topa cuántas miniaturas se suben (HttpError 429 «too many thumbnails recently»): pocas por tanda, una tanda
+# por hora como mucho, y si sale el 429 se corta todo y nada de miniaturas en 24 h (ni con `forzar`).
+MINI_POR_VUELTA = 3
+MINI_ENTRE_TANDAS = 3600
+MINI_PAUSA = 24 * 3600
+
+
+def _es_limite(exc) -> bool:
+    """¿Es el tope de miniaturas de YouTube? (sirve con la excepción o con el texto del error guardado)."""
+    status = getattr(getattr(exc, "resp", None), "status", None)
+    t = str(exc or "").lower()
+    return str(status) == "429" or "too many thumbnails" in t or "httperror 429" in t
+
+
+def _mini_en_pausa() -> float:
+    """Hasta cuándo no se suben miniaturas (0 si ya se puede)."""
+    hasta = estado().get("mini_pausa_hasta") or 0
+    return hasta if hasta > time.time() else 0
+
+
+def _pausar_miniaturas(motivo: str) -> None:
+    with _candado:
+        e = estado()
+        e["mini_pausa_hasta"], e["mini_pausa_motivo"] = time.time() + MINI_PAUSA, motivo[:200]
+        _guardar_estado(e)
+    print("  · quién mató (miniaturas): YouTube dijo «demasiadas miniaturas»; pauso 24 h", flush=True)
+
+
+def _publico_vieja(f: dict) -> bool:
+    """¿El video de la fábrica vieja ya es público? (su `publicar_en` en UTC ya pasó, o no tenía fecha)."""
+    try:
+        return dt.datetime.strptime((f.get("publicar_en") or "")[:16], "%Y-%m-%dT%H:%M") <= \
+            dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+    except ValueError:
+        return True
+
+
+def _miniatura_marca_vieja(eid: str, f: dict, marca: str) -> Path:
+    """🖼️ Miniatura nueva para un caso de la fábrica vieja (la miniatura-A solo traía cifras, sin la marca), con el mismo
+    diseño que paso_miniatura: render/miniatura-marca.jpg. La foto TIENE que decir la marca: primero las que ya bajó la
+    fábrica; si ninguna, se buscan con el buscador del paso «Fotos». Si no hay ninguna de la marca, va sin foto."""
+    from . import expedientes as ex
+    base = ex.carpeta(eid)
+    fab_dir = base / "fabrica"
+    fotos_dir = fab_dir / "material" / "fotos"
+    creditos = _leer(fotos_dir / "creditos.json", {})
+    datos = {k: {"archivo": k, "titulo": v.get("titulo") or ""}
+             for k, v in (creditos if isinstance(creditos, dict) else {}).items() if isinstance(v, dict)}
+    manifiesto = _leer(fab_dir / "manifiesto-fotos.json", [])
+    for m in manifiesto if isinstance(manifiesto, list) else []:
+        if isinstance(m, dict) and m.get("nombre"):
+            datos.setdefault(m["nombre"], {"archivo": m["nombre"], "titulo": m.get("titulo") or ""})["describe"] = m.get("describe") or ""
+    heroe = _mejor_foto([(fotos_dir / k, v) for k, v in datos.items()], marca, solo_marca=True)
+    if not heroe:
+        busca = base / "render" / "mini-marca"
+        m = fb.buscar_material({"marca": marca}, {"escenas": [{"titulo": "tienda"}, {"titulo": "store"}]}, busca)
+        heroe = _mejor_foto([(busca / x["archivo"], x) for x in m.get("lista") or [] if not x.get("video")], marca, solo_marca=True)
+    gancho = _gancho_de(_leer(fab_dir / "guion.json", {}), marca)
+    for md in ([] if gancho else [fab_dir / "03-publicacion.md", base / "03-publicacion.md"]):
+        try:
+            r = re.search(r"^- A: (.+)$", md.read_text(encoding="utf-8"), re.M)
+        except OSError:
+            continue
+        if r:
+            gancho = _gancho_de({"miniatura_a": r.group(1).split(" / ")}, marca)
+            break
+    destino = base / "render" / "miniatura-marca.jpg"
+    dibujar_miniatura(marca, heroe[0] if heroe else None, gancho, f.get("numero"), destino,
+                      describe=f"{heroe[1].get('describe', '')} {heroe[1].get('titulo', '')}" if heroe else "")
+    return destino
+
+
+def _subir_vieja(eid: str, f: dict) -> tuple[bool, str]:
     from . import expedientes as ex
     from . import youtube
+    mini = ex.carpeta(eid) / "render" / "miniatura-marca.jpg"
+    if not mini.exists():
+        fb._poner(eid, miniatura_intento=time.time(), miniatura_error="no tiene miniatura guardada")
+        return False, "no tiene miniatura guardada"
+    try:
+        youtube.poner_miniatura(_url(f["url"]), mini, canal=_canal().get("canal_youtube"))
+    except Exception as exc:  # noqa: BLE001
+        fb._poner(eid, url=_url(f["url"]), miniatura_intento=time.time(), miniatura_error=str(exc)[:300])
+        if _es_limite(exc):
+            _pausar_miniaturas(str(exc))
+        return False, str(exc)[:160]
+    fb._poner(eid, url=_url(f["url"]), miniatura_puesta=True, miniatura_error=None)
+    return True, ""
+
+
+def _pendientes_fabrica_vieja(forzar: bool) -> list[dict]:
+    """Los casos que subió la fábrica vieja (Blockbuster, Toys R Us, Forever 21, RadioShack, Kodak…) también."""
+    if DEMO:
+        return []
+    from . import expedientes as ex
+    salida = []
     for x in ex.lista():
-        f = ex.trabajo(x["id"]).get("fabrica") or {}
-        if f.get("subida") != "listo" or f.get("miniatura_puesta") or not f.get("url"):
+        eid = x["id"]
+        f = ex.trabajo(eid).get("fabrica") or {}
+        if f.get("subida") != "listo" or not f.get("url"):
+            continue
+        marca = f.get("marca") or x.get("marca") or eid
+        if (f.get("mini_v") or 1) < MINI_VERSION:  # 🖼️ la nueva con la marca, y se vuelve a subir aunque ya estuviera
+            if time.time() - (f.get("mini_gen_intento") or 0) < 6 * 3600:
+                continue
+            try:
+                _miniatura_marca_vieja(eid, {**f, "numero": f.get("numero") or x.get("numero")}, marca)
+            except Exception as exc:  # noqa: BLE001
+                fb._poner(eid, mini_gen_intento=time.time(), miniatura_error=f"no pude hacer la miniatura nueva: {str(exc)[:200]}")
+                continue
+            fb._poner(eid, mini_v=MINI_VERSION, miniatura_puesta=False, miniatura_intento=0)
+            f = ex.trabajo(eid).get("fabrica") or {}
+        if f.get("miniatura_puesta"):
             continue
         if not forzar and time.time() - (f.get("miniatura_intento") or 0) < 6 * 3600:
             continue
-        mini = ex.carpeta(x["id"]) / "render" / "miniatura-A.jpg"
-        marca = f.get("marca") or x.get("marca") or x["id"]
-        if not mini.exists():
-            fb._poner(x["id"], miniatura_intento=time.time(), miniatura_error="no tiene miniatura guardada")
-            mal[marca] = "no tiene miniatura guardada"
+        salida.append({"marca": marca, "orden": (0 if _publico_vieja(f) else 1, (f.get("publicar_en") or "").replace("T", " ")[:16]),
+                       "subir": lambda eid=eid, f=f: _subir_vieja(eid, f)})
+    return salida
+
+
+def _pendientes_casos(forzar: bool) -> list[dict]:
+    salida = []
+    for cid in estado()["casos"]:
+        c = caso(cid)
+        if not c:
             continue
-        try:
-            youtube.poner_miniatura(_url(f["url"]), mini, canal=_canal().get("canal_youtube"))
-            fb._poner(x["id"], url=_url(f["url"]), miniatura_puesta=True, miniatura_error=None)
-            bien.append(marca)
-        except Exception as exc:  # noqa: BLE001
-            fb._poner(x["id"], url=_url(f["url"]), miniatura_intento=time.time(), miniatura_error=str(exc)[:300])
-            mal[marca] = str(exc)[:160]
-    return bien, mal
+        if c.get("url") and c["url"] != _url(c["url"]):
+            c = _poner(cid, url=_url(c["url"]))
+        mini = carpeta(cid) / "miniatura.jpg"
+        # 🖼️ diseño nuevo para lo que aún no sale, también lo que todavía no se sube (p. ej. Gigante traía la v1)
+        if (c.get("mini_v") or 1) < MINI_VERSION and _sin_publicar(c) and (c.get("url") or mini.exists()):
+            try:
+                mini.unlink(missing_ok=True)
+                paso_miniatura(cid, c)
+            except Exception as exc:  # noqa: BLE001
+                print(f"  · quién mató (miniatura de {c.get('marca')}): {exc}", flush=True)
+                continue
+            c = _poner(cid, miniatura_puesta=False, miniatura_intento=0) if c.get("url") else caso(cid)
+        if not c.get("url") or c.get("miniatura_puesta"):
+            continue
+        if not forzar and time.time() - (c.get("miniatura_intento") or 0) < 6 * 3600:
+            continue
+        salida.append({"marca": c["marca"], "orden": (1 if _sin_publicar(c) else 0, c.get("programado") or ""),
+                       "subir": lambda cid=cid: (_poner_miniatura(cid), (caso(cid).get("miniatura_error") or "")[:160])})
+    return salida
 
 
 def poner_miniaturas_faltantes(forzar: bool = False) -> dict:
     """Todos los casos ya subidos sin miniatura: se la pone (y arregla los enlaces que quedaron dobles).
-    Sin `forzar`, a los que fallaron solo los reintenta cada 6 h."""
+    Máximo 3 por tanda: primero los videos ya públicos, luego por fecha de publicación más cercana. Si YouTube dice
+    429 se corta la tanda y se pausa 24 h. Sin `forzar`, una tanda por hora y a los que fallaron cada 6 h."""
     bien, mal = [], {}
-    for cid in estado()["casos"]:
-        c = caso(cid)
-        if not c or not c.get("url"):
-            continue
-        if c["url"] != _url(c["url"]):
-            c = _poner(cid, url=_url(c["url"]))
-        if (c.get("mini_v") or 1) < MINI_VERSION and _sin_publicar(c):  # 🖼️ diseño nuevo para lo que aún no sale
-            (carpeta(cid) / "miniatura.jpg").unlink(missing_ok=True)
-            paso_miniatura(cid, c)
-            c = _poner(cid, miniatura_puesta=False, miniatura_intento=0)
-        if c.get("miniatura_puesta"):
-            continue
-        if not forzar and time.time() - (c.get("miniatura_intento") or 0) < 6 * 3600:
-            continue
-        (bien.append(c["marca"]) if _poner_miniatura(cid) else mal.__setitem__(c["marca"], (caso(cid).get("miniatura_error") or "")[:160]))
+    pendientes = _pendientes_casos(forzar)
     try:
-        b2, m2 = _miniaturas_fabrica_vieja(forzar)
-        bien, mal = bien + b2, {**mal, **m2}
+        pendientes += _pendientes_fabrica_vieja(forzar)
     except Exception as exc:  # noqa: BLE001
         mal["fábrica vieja"] = str(exc)[:160]
+    if not pendientes:
+        return {"puestas": bien, "fallaron": mal}
+    pausa = _mini_en_pausa()
+    if pausa:
+        mal["YouTube"] = f"tope de miniaturas de YouTube (429): sigo el {time.strftime('%d/%m %H:%M', time.localtime(pausa))}"
+        return {"puestas": bien, "fallaron": mal, "pausa_hasta": pausa}
+    with _candado:
+        e = estado()
+        if not forzar and time.time() - (e.get("mini_tanda") or 0) < MINI_ENTRE_TANDAS:
+            return {"puestas": bien, "fallaron": mal}
+        e["mini_tanda"] = time.time()
+        _guardar_estado(e)
+    for p in sorted(pendientes, key=lambda p: p["orden"])[:MINI_POR_VUELTA]:
+        ok, error = p["subir"]()
+        if ok:
+            bien.append(p["marca"])
+            continue
+        mal[p["marca"]] = error
+        if _es_limite(error) or _mini_en_pausa():
+            break  # 🛑 YouTube ya dijo «demasiadas»: se corta la tanda completa (la pausa de 24 h ya quedó guardada)
     return {"puestas": bien, "fallaron": mal}
 
 
