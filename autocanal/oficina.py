@@ -2958,7 +2958,8 @@ def crear_servidor(oficina: Oficina, puerto: int, host: str = "127.0.0.1") -> Th
                 from agentes import director
                 e = director.estado()
                 return self._json({"orden": e["orden"], "enfoque": e["enfoque"], "notas": e["notas"],
-                                   "autonomo": e["autonomo"], "ordenes": e["ordenes"][-20:],
+                                   "autonomo": e["autonomo"],
+                                   "ordenes": [o for o in e["ordenes"] if o["t"] > e.get("ordenes_vistas_desde", 0)][-20:],
                                    "guias": e["guias"], "revisiones": e["revisiones"][-12:],
                                    "chat": e["chat"][-40:], "pensando": e.get("pensando", 0), "memoria": e["memoria"][-20:],
                                    "fallas": e["fallas"], "con_quien": e["con_quien"], "taller": e.get("taller"),

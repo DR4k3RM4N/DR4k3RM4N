@@ -82,7 +82,8 @@
       <button class="principal" type="submit">Enviar</button></form>
   </section>
   <section class="tarjeta" aria-labelledby="t-fallas" id="caja-fallas" hidden>
-    <h2 id="t-fallas">🛠️ Su taller: errores del programa</h2>
+    <div class="fila" style="justify-content: space-between"><h2 id="t-fallas">🛠️ Su taller: errores del programa</h2>
+      <button type="button" id="borrar-fallas">🗑️ Borrar todo</button></div>
     <p class="pista" id="taller-txt"></p>
     <div id="taller"></div>
     <p class="pista">Diagnósticos que hizo. Si algo no lo pudo arreglar solo, «Copiar» y pégaselo a Claude Code.</p>
@@ -105,7 +106,8 @@
         <span class="fila"><label class="pista"><input type="checkbox" id="autonomo"> 🟢 Luz verde: ejecuta sus órdenes solo</label>
         <button id="pedir" type="button">Revisar ahora</button></span></div>
       <div id="informe"><p class="pista">Todavía sin informe. Revisa todo con Opus cada 3 horas (tu plan de Claude) y cada 10 min destraba lo obvio solo; o dale «Revisar ahora».</p></div>
-      <h2>Órdenes que ha dado</h2>
+      <div class="fila" style="justify-content: space-between"><h2>Órdenes que ha dado</h2>
+        <button type="button" id="borrar-ordenes">🗑️ Borrar todas</button></div>
       <ul class="notas" id="ordenes"></ul>
       <h2>Enséñale (aprende de esto)</h2>
       <form class="fila" id="form-nota"><textarea id="nota" rows="2" maxlength="400" placeholder="Ej. los lunes primero Cuida Tu Lana; no me sugieras rehacer videos ya publicados"></textarea>
@@ -171,6 +173,8 @@
     if (document.activeElement?.id !== "con-quien") $("#con-quien").value = d.con_quien || "director";
     const t = d.taller || {};
     $("#caja-fallas").hidden = !(d.fallas || []).length && !d.taller;
+    $("#borrar-fallas").hidden = !(d.fallas || []).length;
+    $("#borrar-ordenes").hidden = !(d.ordenes || []).length;
     $("#taller-txt").textContent = d.puede_programar ? "Cuando encuentra un error del código, lo arregla él solo: lo programa en una copia, lo prueba y lo sube (se instala en 1-2 min; si algo sale mal, el servidor regresa solo a la versión anterior)."
       : "Todavía no puede programar sus arreglos: falta conectar GitHub en el servidor (oficina.py --configurar-github). Mientras, solo deja el diagnóstico.";
     const ESTADOS = { programando: "⏳ Programando el arreglo…", probando: "🧪 Probándolo…", subiendo: "⬆️ Subiéndolo…", subido: "⬆️ Subido: se instala en 1-2 min",
@@ -209,6 +213,8 @@
         await navigator.clipboard.writeText(`Falla que encontró el director de producción (cuando Miguel pidió: «${f.pedido}»):\n\n${f.texto}`);
         b.textContent = "¡Copiado!"; setTimeout(() => { b.textContent = "Copiar"; }, 1500); return;
       }
+      if (b.id === "borrar-fallas") { if (!confirm("¿Borro todos los diagnósticos de fallas?")) return; await api({ borrar_fallas: true }); return cargar(); }
+      if (b.id === "borrar-ordenes") { if (!confirm("¿Borro de la lista todas las órdenes viejas?")) return; await api({ borrar_ordenes: true }); return cargar(); }
       if (b.id === "aplicar") { b.disabled = true; await api({ aplicar_arreglo: true }); return cargar(); }
       if (b.id === "pedir") {
         b.disabled = true; b.textContent = "Revisando… (1 min)";

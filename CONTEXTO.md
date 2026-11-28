@@ -390,6 +390,19 @@ Claude real: se ve muy parecido a sus referencias. Gemini queda como opción (`M
   `revisar_instalacion()` avisa «instalado» o «regresado». `autoactualizar.sh`: tras actualizar, si 127.0.0.1:8765 no
   contesta en 90 s → `git reset --hard` a la anterior, reinicia y anota `REPO/.version_mala` (esa versión no se
   reinstala). `director_chat.avisar()` le escribe al jefe por el último canal que usó.
+- **Arreglos de las fallas que diagnosticó el director (28 nov)**: (1) sala `RAICES` incluye `autocanal/estilo/sfx`
+  (y `$AUTOCANAL_ESTILO/sfx`): rechazaba «alerta.wav» y Quién mató siempre caía al render del servidor. Salida en
+  estilo/ prohibida. (2) `Sala.crear` reusa un trabajo vivo con la misma `salida` y `tipo` (`reusado: True`): al
+  reiniciarse la oficina, `_reanudar` mandaba el mismo video dos veces. (3) Miniaturas de la fábrica vieja
+  (`expedientes/<eid>/trabajo.json → fabrica`, `render/miniatura-A.jpg`) en `quienmato._miniaturas_fabrica_vieja`
+  dentro de `poner_miniaturas_faltantes`. (4) `_marcas_hechas()`: `_siguiente_tema` marca hechas las marcas que ya
+  tienen caso o que subió la fábrica vieja (Kodak salió dos veces: 007 fábrica y 008). (5) Miniatura v2
+  (`MINI_VERSION=2`, `mini_v` en caso.json): foto héroe por relevancia (`_foto_heroe`: marca/logo/store/fachada en
+  `describe`), a color a la derecha con degradado, MARCA enorme amarilla a la izquierda (`_ajustar` 1-2 renglones),
+  gancho corto en franja roja, «EXPEDIENTE #NNN». Los casos sin publicar (`_sin_publicar`) se rehacen y se vuelven a
+  subir solos. (6) `telegram.enviar_video` (si pesa >48 MB, copia 480p con ffmpeg) + orden `mandar_videos`
+  (`director._ultimos_videos`: fraudes/apps de `proyectos`, expedientes de quienmato). (7) /director: «🗑️ Borrar
+  todo» en fallas y «🗑️ Borrar todas» en órdenes (solo oculta: `ordenes_vistas_desde`; las reglas siguen viéndolas).
 
 ## 4. Pendientes y problemas conocidos
 - **✅ RESUELTO (nov 2026)**: plugin 1.3 activo + contraseña de aplicación nueva; `--probar-wordpress` da "FUNCIONA".

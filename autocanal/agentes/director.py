@@ -71,6 +71,10 @@ def ajustar(d: dict) -> dict:
         e["con_quien"] = d["con_quien"]
     if d.get("quitar_falla") is not None:
         e["fallas"] = [f for i, f in enumerate(e["fallas"]) if i != int(d["quitar_falla"])]
+    if d.get("borrar_fallas"):
+        e["fallas"] = []
+    if d.get("borrar_ordenes"):  # solo se ocultan: las reglas siguen sabiendo qué hicieron (para no repetir de más)
+        e["ordenes_vistas_desde"] = time.time()
     if d.get("borrar_chat"):
         e["chat"] = []
     if d.get("quitar_nota") is not None:
@@ -168,6 +172,8 @@ ORDENES = {
     "programar": "🛠️ Arreglar tú mismo un error del PROGRAMA (texto: el diagnóstico técnico completo: archivo, función, "
                  "causa y arreglo). Lo programas en una copia, se prueba solo y se sube; se instala en 1-2 min",
     "aplicar_arreglo": "✅ Subir el arreglo que esperaba el OK de Miguel (solo si Miguel dijo que sí)",
+    "mandar_videos": "🎬 Mandarle a Miguel por Telegram los últimos videos terminados (canal: fraudes, apps o expedientes; "
+                     "texto: cuántos, máx. 5). Solo funciona por Telegram",
     "apagar_quienmato": "⏸️ Pausar ¿Quién MATÓ a…? (solo si Miguel lo pide)",
     "proponer_temas_quienmato": "🧾 Proponer temas nuevos para ¿Quién MATÓ a…? (cuando quedan pocos)",
     "leccion": "📚 Dejar una lección a un equipo del edificio (canal: id o vacío; texto: «agente: la lección»; agentes: productora, investigador, guionista, locutor, disenadora, editor, redactora, community, todos)",
@@ -311,6 +317,16 @@ def ejecutar(oficina, orden: str, motivo: str = "", canal: str = "", texto: str 
         elif orden == "aplicar_arreglo":
             from . import director_chat, director_taller
             hecho = director_taller.aplicar_pendiente(oficina, lambda t: director_chat.avisar(oficina, t))
+        elif orden == "mandar_videos":
+            from . import telegram as tg
+            if not tg.activo():
+                return "no puedo mandar videos: Telegram no está conectado (por WhatsApp no se puede)"
+            n = max(1, min(5, int("".join(ch for ch in texto if ch.isdigit()) or 3)))
+            videos = _ultimos_videos(oficina, canal or "fraudes", n)
+            if not videos:
+                return f"no encontré videos terminados de {CATEGORIAS.get(canal, canal)}"
+            threading.Thread(target=_mandar_videos, args=(oficina, videos), daemon=True).start()
+            hecho = f"te mando {len(videos)} video(s) por Telegram: " + ", ".join(t for t, _ in videos)[:200]
         elif orden == "apagar_quienmato":
             quienmato.accion({"accion": "pausar"})
             hecho = "pausé ¿Quién MATÓ a…?"
@@ -338,6 +354,35 @@ def ejecutar(oficina, orden: str, motivo: str = "", canal: str = "", texto: str 
     _anotar(e, f"{ORDENES.get(orden, orden).split(':')[0]} → {hecho}" + (f" · porque {motivo[:140]}" if motivo else ""), quien)
     _guardar(e)
     return hecho
+
+
+def _ultimos_videos(oficina, categoria: str, n: int) -> list[tuple[str, Path]]:
+    """Los últimos videos terminados de una categoría: (título, archivo)."""
+    if categoria == "expedientes":
+        from . import quienmato
+        salida = []
+        for cid in reversed(quienmato.estado()["casos"]):
+            v = quienmato.carpeta(cid) / "video.mp4"
+            if v.exists():
+                salida.append((f"¿Quién MATÓ a {quienmato.caso(cid).get('marca')}?", v))
+        return salida[:n]
+    with oficina.lock:
+        ps = sorted(oficina.proyectos.values(), key=lambda p: -(p.get("creado") or 0))
+    salida = []
+    for p in ps:
+        v = config.SALIDA / p["id"] / "video.mp4"
+        if p.get("estado") in ("revision", "publicado", "publicando") and categoria_canal(p.get("canal")) == categoria and v.exists():
+            salida.append((p.get("titulo") or p["id"], v))
+    return salida[:n]
+
+
+def _mandar_videos(oficina, videos: list[tuple[str, Path]]) -> None:
+    from . import director_chat, telegram as tg
+    for titulo, v in videos:
+        try:
+            tg.enviar_video(v, f"🎬 *{titulo}*")
+        except Exception as exc:  # noqa: BLE001
+            director_chat.avisar(oficina, f"No pude mandarte «{titulo}»: {str(exc)[:160]}")
 
 
 def informe(oficina, forzar: bool = False) -> dict:

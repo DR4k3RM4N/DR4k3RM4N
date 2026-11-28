@@ -60,6 +60,37 @@ def enviar(texto: str, botones: list[list[dict]] | None = None, teclado: bool = 
         _llamar("sendMessage", **datos)
 
 
+def enviar_video(video, titulo: str = "", chat_id: str | None = None) -> None:
+    """🎬 Te manda un video. Telegram no deja bots con más de 50 MB: si pesa más, va una copia ligera (480p)."""
+    import subprocess
+    import tempfile
+    from pathlib import Path
+    video = Path(video)
+    with tempfile.TemporaryDirectory() as tmp:
+        archivo = video
+        if video.stat().st_size > 48 * 1024 ** 2:
+            try:
+                dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(video)],
+                                           capture_output=True, text=True, timeout=60).stdout.strip() or 600)
+            except (ValueError, subprocess.SubprocessError):
+                dur = 600.0
+            kbps = max(250, int(44 * 8 * 1024 / dur) - 96)  # que quepa en ~44 MB
+            archivo = Path(tmp) / "vista.mp4"
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(video), "-vf", "scale=-2:480", "-c:v", "libx264", "-preset", "veryfast",
+                            "-b:v", f"{kbps}k", "-maxrate", f"{kbps}k", "-bufsize", f"{kbps * 2}k", "-c:a", "aac", "-b:a", "96k",
+                            "-movflags", "+faststart", str(archivo)], check=True, timeout=1800)
+        try:
+            with open(archivo, "rb") as f:
+                r = requests.post(f"{API}/sendVideo", data={"chat_id": chat_id or CHAT_ID, "caption": a_html(titulo)[:1000],
+                                                            "parse_mode": "HTML", "supports_streaming": "true"},
+                                  files={"video": (video.name, f, "video/mp4")}, timeout=600)
+            j = r.json()
+        except (requests.RequestException, ValueError) as exc:
+            raise ErrorTelegram(str(exc)) from exc
+        if not j.get("ok"):
+            raise ErrorTelegram(f"{j.get('error_code')}: {j.get('description')}")
+
+
 def botones_ideas(ideas: list[dict]) -> list[list[dict]]:
     """Un renglón por idea: ✅ para hacerla y ❌ para descartarla."""
     filas = []

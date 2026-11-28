@@ -41,7 +41,10 @@ DESCARGAS = AQUI / "windows"
 VIVA = 30  # segundos sin noticias para dar una compu por apagada
 CODIGO_DURA = 15 * 60
 # de dónde se pueden mandar archivos a las compus (🕵️ Expedientes incluido: antes faltaba y la sala rechazaba sus videos)
+# 🔊 y los efectos de sonido del estilo (autocanal/estilo/sfx): sin ellos rechazaba «alerta.wav» y Quién mató nunca iba a las compus
 RAICES = [REPO / "tiktokshop" / "salida", REPO / "autocanal" / "salida", AQUI / "salida", REPO / "autocanal" / "expedientes",
+          REPO / "autocanal" / "estilo" / "sfx",
+          *([Path(os.environ["AUTOCANAL_ESTILO"]) / "sfx"] if os.environ.get("AUTOCANAL_ESTILO") else []),
           *([Path(os.environ["AUTOCANAL_EXPEDIENTES"])] if os.environ.get("AUTOCANAL_EXPEDIENTES") else [])]
 EXT_RESULTADO = {".mp4", ".jpg", ".json", ".srt", ".txt"}  # video, miniaturas, subtítulos, capítulos y créditos
 TIENDA_URL = "http://127.0.0.1:8766"  # oficina de TikTok (para saber a qué productos hacerles carpeta en tus compus)
@@ -333,8 +336,13 @@ class Sala(Aprendizaje, Proyectos):
                 return {"error": f"Archivo no permitido: {Path(e).name}"}
             entradas.append(str(ruta))
         salida = Path(d.get("salida", "")).resolve()
-        if not any(salida.is_relative_to(r.resolve()) for r in RAICES):
+        if not any(salida.is_relative_to(r.resolve()) for r in RAICES) or salida.is_relative_to((REPO / "autocanal" / "estilo").resolve()):
             return {"error": "Carpeta de salida no permitida."}
+        with self.lock:  # ♻️ el mismo video ya está en la sala (la oficina se reinició y lo volvió a mandar): se reusa
+            vivo = next((t for t in self.trabajos.values() if t["salida"] == str(salida) and t["tipo"] == str(d.get("tipo", "cris"))
+                         and t["estado"] in ("en_cola", "asignado", "trabajando")), None)
+            if vivo:
+                return {"ok": True, "id": vivo["id"], "reusado": True}
         fija = str(d.get("compu") or "")
         if fija and fija not in self.compus:
             return {"error": "Esa compu ya no está en la sala."}
