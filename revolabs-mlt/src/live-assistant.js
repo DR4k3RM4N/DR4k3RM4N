@@ -1,5 +1,5 @@
 // src/live-assistant.js — Asistente de producción
-// Escucha el audio de la computadora, lo transcribe con Groq y mantiene con Gemini una lista de
+// Escucha el audio de la computadora, Groq lo transcribe y Grok (xAI) mantiene una lista de
 // preguntas para el chat del live que se va renovando según lo que se está hablando.
 // No envía nada a TikTok: la persona elige una pregunta, la copia y la manda a mano.
 (function () {
@@ -63,16 +63,16 @@
   async function refreshConfigUI() {
     const cfg = await window.app.assistantGetConfig();
     $('assistantGroq').value = cfg.groqKey || '';
-    $('assistantGemini').value = cfg.geminiKey || '';
+    $('assistantXai').value = cfg.xaiKey || '';
     $('assistantBrand').value = cfg.brandContext || '';
     settings.silenceSec = cfg.silenceSec || settings.silenceSec;
     settings.gapSec = cfg.gapSec || settings.gapSec;
     $('assistantSilence').value = settings.silenceSec;
     $('assistantGap').value = settings.gapSec;
-    keysText = `Groq: ${cfg.hasGroq ? '✓' : '✗ falta la clave'} · Gemini: ${cfg.hasGemini ? '✓' : '✗ falta la clave'}`;
+    keysText = `Groq (escucha): ${cfg.hasGroq ? '✓' : '✗ falta la clave'} · Grok (preguntas): ${cfg.hasXai ? '✓' : '✗ falta la clave'}`;
     showKeys();
     // Sin claves, la configuración se abre sola para que se vea qué falta.
-    if (!cfg.hasGroq || !cfg.hasGemini) $('assistantConfig').open = true;
+    if (!cfg.hasGroq || !cfg.hasXai) $('assistantConfig').open = true;
   }
 
   async function saveConfig() {
@@ -80,7 +80,7 @@
     try {
       await window.app.assistantSetConfig({
         groqKey: $('assistantGroq').value,
-        geminiKey: $('assistantGemini').value,
+        xaiKey: $('assistantXai').value,
         brandContext: $('assistantBrand').value,
         silenceSec: settings.silenceSec,
         gapSec: settings.gapSec,

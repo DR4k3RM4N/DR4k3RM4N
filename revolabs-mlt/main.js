@@ -218,11 +218,17 @@ app.on('web-contents-created', (_e, contents) => {
 });
 
 // ---------- Asistente de producción ----------
-// Transcribe el audio de la computadora con Groq y arma con Gemini una lista de preguntas
+// Groq escucha (transcribe el audio de la computadora) y Grok de xAI arma una lista de preguntas
 // para que el equipo las mande a mano en el chat. La app no escribe nada en TikTok.
 // Las claves se guardan cifradas con el sistema (DPAPI en Windows, Llavero en Mac).
-const GROQ_MODEL = 'whisper-large-v3-turbo';
-const GEMINI_MODEL = 'gemini-2.5-flash-lite'; // se puede cambiar con "geminiModel" en asistente.json
+const GROQ_API = 'https://api.groq.com/openai/v1';
+const XAI_API = 'https://api.x.ai/v1';
+const GROQ_WHISPER = ['whisper-large-v3-turbo', 'whisper-large-v3'];
+// Si no se puede leer la lista de modelos de la cuenta de xAI, se prueban estos en orden.
+// Se puede fijar uno sin recompilar con "xaiModel" en asistente.json.
+const GROK_FALLBACK = ['grok-4-1-fast-non-reasoning', 'grok-4-fast-non-reasoning', 'grok-3-mini', 'grok-4', 'grok-3'];
+const NOT_TEXT = /image|imagine|vision|video|tts|voice|audio|embed|code/i;
+const KEYS = ['groqKey', 'xaiKey'];
 const assistantFile = () => path.join(app.getPath('userData'), 'asistente.json');
 function loadAssistant() {
   try { return JSON.parse(fs.readFileSync(assistantFile(), 'utf8')); } catch { return {}; }
@@ -241,24 +247,35 @@ function openKey(o) {
   return o.plain || '';
 }
 const mask = (k) => (k ? '••••' + k.slice(-4) : '');
-// Convierte la respuesta de error de Groq o Gemini en un mensaje entendible.
+function needKey(field, name) {
+  const key = openKey(loadAssistant()[field]);
+  if (!key) throw new Error(`Falta la clave de ${name} (⚙️ Configuración).`);
+  return key;
+}
+// Lee el error de Groq o xAI. "retiredModel" indica que el modelo ya no existe y conviene probar otro.
 async function apiError(name, res) {
-  let detail = '';
-  try { const j = await res.json(); detail = (j.error && (j.error.message || j.error)) || ''; } catch {}
-  if (res.status === 401 || res.status === 403) return new Error(`${name}: la clave no es válida o no tiene permiso.`);
-  if (res.status === 429) return new Error(`${name}: se alcanzó el límite de uso. Espera un momento.`);
-  if (res.status === 404) return new Error(`${name}: el modelo ya no está disponible (${String(detail).slice(0, 160)}).`);
-  return new Error(`${name} ${res.status}: ${String(detail).slice(0, 200)}`);
+  let detail = '', code = '';
+  try {
+    const j = await res.json();
+    detail = String((j.error && (j.error.message || j.error)) || j.message || '');
+    code = String((j.error && j.error.code) || j.code || '');
+  } catch {}
+  let err;
+  if (res.status === 401 || res.status === 403) err = new Error(`${name}: la clave no es válida o no tiene permiso.`);
+  else if (res.status === 429) err = new Error(`${name}: se alcanzó el límite de uso o no hay saldo. Espera un momento.`);
+  else err = new Error(`${name} ${res.status}: ${detail.slice(0, 200)}`);
+  err.retiredModel = res.status === 404 || /decommission|deprecat|not.?found|does not exist|model_not_found|invalid model|unknown model/i.test(code + ' ' + detail);
+  return err;
 }
 
 ipcMain.handle('assistant:getConfig', () => {
   const c = loadAssistant();
-  const groq = openKey(c.groqKey), gemini = openKey(c.geminiKey);
+  const groq = openKey(c.groqKey), xai = openKey(c.xaiKey);
   return {
     groqKey: mask(groq),
-    geminiKey: mask(gemini),
+    xaiKey: mask(xai),
     hasGroq: !!groq,
-    hasGemini: !!gemini,
+    hasXai: !!xai,
     brandContext: c.brandContext || '',
     silenceSec: c.silenceSec || 8,
     gapSec: c.gapSec || 30,
@@ -268,11 +285,15 @@ ipcMain.handle('assistant:getConfig', () => {
 ipcMain.handle('assistant:setConfig', (_e, p) => {
   const c = loadAssistant();
   // Si el campo sigue mostrando la clave enmascarada (••••1234) se deja igual; si se borró, se quita.
-  for (const k of ['groqKey', 'geminiKey']) {
+  for (const k of KEYS) {
     const v = typeof p[k] === 'string' ? p[k].trim() : null;
     if (v === null || v.startsWith('••')) continue;
     if (v) c[k] = sealKey(v); else delete c[k];
+    if (k === 'xaiKey') grokModel = grokIds = null; // otra cuenta puede tener otros modelos
   }
+  // La v0.5.5 usaba Gemini para las preguntas; esa clave ya no se necesita.
+  delete c.geminiKey;
+  delete c.geminiModel;
   if (typeof p.brandContext === 'string') c.brandContext = p.brandContext.slice(0, 4000);
   if (Number.isFinite(p.silenceSec)) c.silenceSec = p.silenceSec;
   if (Number.isFinite(p.gapSec)) c.gapSec = p.gapSec;
@@ -280,28 +301,63 @@ ipcMain.handle('assistant:setConfig', (_e, p) => {
   return { ok: true };
 });
 
+// ---- Groq escucha: audio → texto ----
+let whisperIdx = 0;
 ipcMain.handle('assistant:transcribe', async (_e, { bytes }) => {
-  const key = openKey(loadAssistant().groqKey);
-  if (!key) throw new Error('Falta la clave de Groq (⚙️ Configuración).');
-  const form = new FormData();
-  form.append('file', new Blob([bytes], { type: 'audio/webm' }), 'audio.webm');
-  form.append('model', GROQ_MODEL);
-  form.append('language', 'es');
-  form.append('temperature', '0');
-  form.append('response_format', 'json');
-  const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${key}` },
-    body: form,
-    signal: AbortSignal.timeout(45000),
-  });
-  if (!res.ok) throw await apiError('Groq', res);
-  const data = await res.json();
-  return { text: String(data.text || '').trim() };
+  const key = needKey('groqKey', 'Groq');
+  for (;;) {
+    const form = new FormData();
+    form.append('file', new Blob([bytes], { type: 'audio/webm' }), 'audio.webm');
+    form.append('model', GROQ_WHISPER[whisperIdx]);
+    form.append('language', 'es');
+    form.append('temperature', '0');
+    form.append('response_format', 'json');
+    const res = await fetch(`${GROQ_API}/audio/transcriptions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}` },
+      body: form,
+      signal: AbortSignal.timeout(45000),
+    });
+    if (res.ok) return { text: String((await res.json()).text || '').trim() };
+    const err = await apiError('Groq', res);
+    if (err.retiredModel && whisperIdx < GROQ_WHISPER.length - 1) { whisperIdx++; continue; }
+    throw err;
+  }
 });
 
-// Pide a Gemini la lista de preguntas para el chat. Conserva las que siguen encajando con lo que
-// se habla, cambia las demás y nunca repite las que ya se usaron.
+// ---- Grok arma las preguntas: texto → lista ----
+let grokModel = null;            // modelo elegido para esta sesión
+let grokIds = null;              // modelos de la cuenta de xAI (se piden una sola vez)
+const retiredGrok = new Set();   // modelos que xAI ya no tiene
+// De los modelos de texto de la cuenta, prefiere los rápidos sin razonamiento (responden en
+// 1-2 s y cuestan menos) y, entre ellos, la versión más nueva.
+function rankGrok(ids) {
+  const ver = (id) => { const m = id.match(/grok-(\d+)(?:[-.](\d+))?/); return m ? Number(m[1]) + (m[2] && m[2].length <= 2 ? Number(m[2]) / 10 : 0) : 0; };
+  const score = (id) => (/non-reasoning/.test(id) ? 400 : 0) + (/fast/.test(id) ? 200 : 0) + (/mini/.test(id) ? 50 : 0) + ver(id);
+  return ids.filter((id) => /grok/i.test(id) && !NOT_TEXT.test(id)).sort((a, b) => score(b) - score(a));
+}
+async function pickGrokModel(key) {
+  const fixed = loadAssistant().xaiModel;
+  if (fixed && !retiredGrok.has(fixed)) return fixed;
+  if (grokModel && !retiredGrok.has(grokModel)) return grokModel;
+  if (!grokIds) {
+    try {
+      const res = await fetch(`${XAI_API}/models`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15000) });
+      if (res.ok) grokIds = ((await res.json()).data || []).map((m) => m.id);
+      else if (res.status === 401 || res.status === 403) throw await apiError('Grok', res);
+    } catch (err) {
+      if (/clave/.test(err.message)) throw err;
+    }
+  }
+  const ids = grokIds || [];
+  const candidates = (ids.length ? rankGrok(ids) : GROK_FALLBACK).filter((id) => !retiredGrok.has(id));
+  grokModel = candidates[0] || null;
+  if (!grokModel) throw new Error('Grok: no encontré un modelo de texto disponible en tu cuenta de xAI.');
+  return grokModel;
+}
+
+// Conserva las que siguen encajando con lo que se habla, cambia las demás
+// y nunca repite las que ya se usaron o se descartaron.
 const QUESTION_COUNT = 5;
 const REASONS = {
   start: 'Empieza la escucha: arma la primera lista.',
@@ -312,16 +368,21 @@ const REASONS = {
 const cleanQuestion = (t) => String(t || '').trim()
   .replace(/^\s*(?:\d+\s*[.)-]|[-•*])\s*/, '')
   .replace(/^(pregunta|sugerencia)\s*:\s*/i, '')
-  .replace(/^["“'«]+|["”'»]+$/g, '')
+  .replace(/^["“'«]+|["”'»,]+$/g, '')
   .trim();
+// Acepta JSON limpio, JSON dentro de ```json … ``` o, si no hay JSON, una pregunta por renglón.
 function parseQuestions(raw) {
-  let list;
-  try {
-    const j = JSON.parse(raw);
-    list = Array.isArray(j) ? j : (j.questions || j.preguntas || []);
-  } catch {
-    list = raw.split('\n');
+  let list = null;
+  const tries = [raw, (raw.match(/```(?:json)?\s*([\s\S]*?)```/) || [])[1], (raw.match(/[[{][\s\S]*[\]}]/) || [])[0]];
+  for (const t of tries) {
+    if (!t) continue;
+    try {
+      const j = JSON.parse(t);
+      list = Array.isArray(j) ? j : (j.preguntas || j.questions || Object.values(j).find(Array.isArray) || null);
+      if (list) break;
+    } catch {}
   }
+  if (!list) list = raw.split('\n').filter((l) => !/^\s*(```|[[\]{}])\s*$/.test(l));
   const seen = new Set();
   return list
     .map((x) => cleanQuestion(typeof x === 'string' ? x : x && (x.text || x.pregunta)))
@@ -330,10 +391,8 @@ function parseQuestions(raw) {
 }
 
 ipcMain.handle('assistant:questions', async (_e, { reason, silenceSec, transcript, current, avoid }) => {
-  const c = loadAssistant();
-  const key = openKey(c.geminiKey);
-  if (!key) throw new Error('Falta la clave de Gemini (⚙️ Configuración).');
-  const brand = (c.brandContext || '').trim() || 'Sin contexto de marca.';
+  const key = needKey('xaiKey', 'Grok (xAI)');
+  const brand = (loadAssistant().brandContext || '').trim() || 'Sin contexto de marca.';
   const bullets = (arr) => (arr || []).slice(0, 40).map((s) => '- ' + s).join('\n') || '(ninguna)';
   const system = `Eres parte del equipo de producción de un live de TikTok. Preparas preguntas que una persona del equipo escribirá a mano en el chat del live para que el host las responda y la plática siga viva. Tú no publicas nada: solo propones.
 
@@ -341,13 +400,14 @@ Contexto de marca:
 ${brand}
 
 Reglas:
-- Devuelve exactamente ${QUESTION_COUNT} preguntas distintas entre sí.
+- Devuelve exactamente ${QUESTION_COUNT} preguntas distintas entre sí, en español.
 - Cada una de máximo 100 caracteres, escrita como la pondría un espectador real en el chat: natural y breve, sin hashtags, como mucho un emoji.
 - Mezcla tipos: sobre el producto (precio, tallas, envío, cómo se usa), sobre lo que el host acaba de decir, y alguna más abierta o personal.
 - Básate en lo que se está hablando ahora (lo último de la transcripción pesa más); si no hay transcripción, usa el contexto de marca.
 - Nada de spam, de "sígueme" ni frases de bot.
 - Nunca repitas ni parafrasees una pregunta ya usada o descartada.
-- De la lista actual, conserva tal cual las que sigan encajando y reemplaza las que ya no.`;
+- De la lista actual, conserva tal cual las que sigan encajando y reemplaza las que ya no.
+- Responde solo con JSON, sin texto antes ni después, con esta forma: {"preguntas": ["...", "..."]}`;
   const why = reason === 'silence' ? REASONS.silence(silenceSec) : (REASONS[reason] || REASONS.context);
   const user = `${why}
 
@@ -362,28 +422,32 @@ Transcripción reciente (lo último es lo más nuevo):
 ${String(transcript || '').slice(-3000) || '(sin audio todavía)'}
 """
 
-Devuelve solo un arreglo JSON con ${QUESTION_COUNT} textos.`;
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${c.geminiModel || GEMINI_MODEL}:generateContent`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: system }] },
-      contents: [{ role: 'user', parts: [{ text: user }] }],
-      generationConfig: {
+Devuelve el JSON con ${QUESTION_COUNT} preguntas.`;
+  // Si xAI retiró el modelo, se prueba con el siguiente disponible (máximo 3 intentos).
+  for (let attempt = 0; ; attempt++) {
+    const model = await pickGrokModel(key);
+    const res = await fetch(`${XAI_API}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+      body: JSON.stringify({
+        model,
+        messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
         temperature: 0.9,
-        maxOutputTokens: 800,
-        responseMimeType: 'application/json',
-        responseSchema: { type: 'ARRAY', items: { type: 'STRING' } },
-      },
-    }),
-    signal: AbortSignal.timeout(30000),
-  });
-  if (!res.ok) throw await apiError('Gemini', res);
-  const data = await res.json();
-  const parts = (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
-  const questions = parseQuestions(parts.map((p) => p.text || '').join('').trim());
-  if (!questions.length) throw new Error('Gemini no devolvió preguntas. Intenta ↻ Actualizar.');
-  return { questions };
+        max_tokens: 2000,
+      }),
+      signal: AbortSignal.timeout(45000),
+    });
+    if (!res.ok) {
+      const err = await apiError('Grok', res);
+      if (err.retiredModel && attempt < 2) { retiredGrok.add(model); grokModel = null; continue; }
+      throw err;
+    }
+    const data = await res.json();
+    const msg = (data.choices && data.choices[0] && data.choices[0].message) || {};
+    const questions = parseQuestions(String(msg.content || '').trim());
+    if (!questions.length) throw new Error('Grok no devolvió preguntas. Intenta ↻ Actualizar.');
+    return { questions, model };
+  }
 });
 
 // Captura de audio del asistente: Windows entrega el sonido de todo el sistema (loopback).

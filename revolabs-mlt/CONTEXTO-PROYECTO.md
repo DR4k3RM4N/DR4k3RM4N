@@ -1,6 +1,6 @@
 # RevoLabs MLT: contexto del proyecto
 
-Este documento resume el código de **RevoLabs MLT** (Monitor de Lives de TikTok, versión 0.5.5) para que cualquier persona o IA pueda seguir trabajando en él.
+Este documento resume el código de **RevoLabs MLT** (Monitor de Lives de TikTok, versión 0.5.6) para que cualquier persona o IA pueda seguir trabajando en él.
 
 ## Qué es
 
@@ -46,12 +46,12 @@ Es una app de escritorio para Windows y Mac, hecha con **Electron 33**, que mues
 ## Asistente de producción (`live-assistant.js` + `main.js`)
 
 - **Captura:** `getDisplayMedia` en la página; `main.js` responde con `setDisplayMediaRequestHandler` dando `audio: 'loopback'` (sonido de todo el sistema). Loopback solo existe en Windows; en Mac el botón avisa que no está disponible. Solo se acepta la petición si viene de una página `file:` de la app.
-- **Lista de preguntas:** 5 preguntas para el chat, pedidas a Gemini en modo JSON (`assistant:questions`). Se renueva (`refresh`) al empezar la escucha, cuando llega transcripción nueva y tras `silenceSec` de silencio, con un mínimo de `gapSec` entre renovaciones (30 s por defecto). Tras 3 renovaciones por silencio sin oír nada se pausa hasta que vuelva el sonido. Con el mouse sobre la lista no se renueva; si llega una lista nueva se aplica al quitar el mouse.
-- **Usadas y descartadas:** clic en una pregunta la copia y la pasa a "Ya usadas"; ✕ la descarta. Ambas se mandan a Gemini como "no repetir" y además se filtran en la página. A Gemini también se le manda la lista actual para que conserve las que siguen encajando.
+- **Lista de preguntas:** 5 preguntas para el chat, pedidas a Grok de xAI (`assistant:questions`, `api.x.ai/v1/chat/completions`) como JSON `{"preguntas": [...]}`. `parseQuestions` también acepta JSON entre ```` ``` ```` o una pregunta por renglón. Se renueva (`refresh`) al empezar la escucha, cuando llega transcripción nueva y tras `silenceSec` de silencio, con un mínimo de `gapSec` entre renovaciones (30 s por defecto). Tras 3 renovaciones por silencio sin oír nada se pausa hasta que vuelva el sonido. Con el mouse sobre la lista no se renueva; si llega una lista nueva se aplica al quitar el mouse.
+- **Usadas y descartadas:** clic en una pregunta la copia y la pasa a "Ya usadas"; ✕ la descarta. Ambas se mandan a Grok como "no repetir" y además se filtran en la página. A Grok también se le manda la lista actual para que conserve las que siguen encajando.
 - **Volumen:** cada 100 ms (`setInterval`, para que siga con la app minimizada) se mide el RMS. Por debajo de `RMS_SILENCE` cuenta como silencio.
-- **Transcripción:** cada 30 s se cierra un `MediaRecorder` y se abre otro, para que cada pedazo sea un archivo webm completo (con uno solo y `start(timeslice)`, solo el primer pedazo trae cabecera). Los pedazos sin sonido no se mandan. Groq `whisper-large-v3-turbo`, español.
-- **Modelo de Gemini:** `GEMINI_MODEL` en `main.js`; se puede cambiar sin recompilar con `geminiModel` en el archivo de configuración.
-- **Configuración:** `userData/asistente.json`. Las claves se cifran con `safeStorage`; la página solo recibe `••••` + los últimos 4 caracteres. Las llamadas a Groq y Gemini se hacen en el proceso principal, así las claves nunca llegan a la página.
+- **Transcripción:** cada 30 s se cierra un `MediaRecorder` y se abre otro, para que cada pedazo sea un archivo webm completo (con uno solo y `start(timeslice)`, solo el primer pedazo trae cabecera). Los pedazos sin sonido no se mandan. Groq `whisper-large-v3-turbo` (si Groq lo retira, pasa a `whisper-large-v3`), español.
+- **Modelo de Grok:** `pickGrokModel` lee `GET /v1/models` de la cuenta y `rankGrok` prefiere los rápidos sin razonamiento y la versión más nueva. Si la lista no se puede leer usa `GROK_FALLBACK`. Si xAI responde que el modelo no existe, lo marca como retirado y prueba con el siguiente. Se puede fijar uno sin recompilar con `xaiModel` en el archivo de configuración.
+- **Configuración:** `userData/asistente.json`. Las claves se cifran con `safeStorage`; la página solo recibe `••••` + los últimos 4 caracteres. Las llamadas a Groq y xAI se hacen en el proceso principal, así las claves nunca llegan a la página.
 
 ## Compilar
 

@@ -1,6 +1,11 @@
 # RevoLabs MLT · Monitor de Lives de TikTok
 
-Versión **0.5.5** · © 2026 Revo Labs · Uso interno.
+Versión **0.5.6** · © 2026 Revo Labs · Uso interno.
+
+## Novedades de la v0.5.6
+
+- **🎧 Asistente: ahora las preguntas las arma Grok (xAI).** Groq sigue escuchando y transcribiendo el audio. En **⚙️ Configuración** van dos claves: la de **Groq** (empieza con `gsk_`, se saca en console.groq.com) y la de **Grok · xAI** (empieza con `xai-`, se saca en console.x.ai). La clave de Gemini ya no se usa y se borra al guardar.
+- La app elige sola el modelo de Grok más rápido y económico de tu cuenta, y si xAI retira uno, prueba con el siguiente.
 
 ## Novedades de la v0.5.5
 
@@ -74,9 +79,9 @@ Tu lista de lives, tus notas y tu sesión de las versiones anteriores se conserv
 
 ## Instalar
 
-- **Windows:** extrae `RevoLabs-MLT-0.5.5-Windows.zip` y abre `RevoLabs-MLT-0.5.5.exe`. Si sale "Windows protegió su PC", pulsa "Más información" y luego "Ejecutar de todas formas".
-- **Mac Apple Silicon (M1–M4):** `RevoLabs-MLT-0.5.5-Mac-AppleSilicon.zip`.
-- **Mac Intel:** `RevoLabs-MLT-0.5.5-Mac-Intel.zip`.
+- **Windows:** extrae `RevoLabs-MLT-0.5.6-Windows.zip` y abre `RevoLabs-MLT-0.5.6.exe`. Si sale "Windows protegió su PC", pulsa "Más información" y luego "Ejecutar de todas formas".
+- **Mac Apple Silicon (M1–M4):** `RevoLabs-MLT-0.5.6-Mac-AppleSilicon.zip`.
+- **Mac Intel:** `RevoLabs-MLT-0.5.6-Mac-Intel.zip`.
   La primera vez ve a Ajustes del Sistema → Privacidad y seguridad → "Abrir de todas formas".
 
 ## Para desarrolladores
