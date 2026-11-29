@@ -218,17 +218,16 @@ app.on('web-contents-created', (_e, contents) => {
 });
 
 // ---------- Asistente de producción ----------
-// Groq escucha (transcribe el audio de la computadora) y Grok de xAI arma una lista de preguntas
-// para que el equipo las mande a mano en el chat. La app no escribe nada en TikTok.
-// Las claves se guardan cifradas con el sistema (DPAPI en Windows, Llavero en Mac).
-const GROQ_API = 'https://api.groq.com/openai/v1';
+// Todo con Grok (xAI): escucha el audio de la computadora (Speech to Text) y arma una lista de
+// preguntas (Responses API) para que el equipo las mande a mano en el chat. La app no escribe
+// nada en TikTok. La clave se guarda cifrada con el sistema (DPAPI en Windows, Llavero en Mac).
+// Documentación: docs.x.ai → Speech to Text, Responses, Structured Outputs, Models.
 const XAI_API = 'https://api.x.ai/v1';
-const GROQ_WHISPER = ['whisper-large-v3-turbo', 'whisper-large-v3'];
-// Si no se puede leer la lista de modelos de la cuenta de xAI, se prueban estos en orden.
+const XAI_STT_MODEL = 'grok-voice-transcribe-2.0';
+// Si no se puede leer la lista de modelos de la cuenta, se prueban estos en orden.
 // Se puede fijar uno sin recompilar con "xaiModel" en asistente.json.
-const GROK_FALLBACK = ['grok-4-1-fast-non-reasoning', 'grok-4-fast-non-reasoning', 'grok-3-mini', 'grok-4', 'grok-3'];
-const NOT_TEXT = /image|imagine|vision|video|tts|voice|audio|embed|code/i;
-const KEYS = ['groqKey', 'xaiKey'];
+const GROK_FALLBACK = ['grok-4.20-0309-non-reasoning', 'grok-4.3', 'grok-4.7'];
+const NOT_TEXT = /imagine|image|video|voice|transcribe|tts|speech|embed|multi-agent/i;
 const assistantFile = () => path.join(app.getPath('userData'), 'asistente.json');
 function loadAssistant() {
   try { return JSON.parse(fs.readFileSync(assistantFile(), 'utf8')); } catch { return {}; }
@@ -247,13 +246,13 @@ function openKey(o) {
   return o.plain || '';
 }
 const mask = (k) => (k ? '••••' + k.slice(-4) : '');
-function needKey(field, name) {
-  const key = openKey(loadAssistant()[field]);
-  if (!key) throw new Error(`Falta la clave de ${name} (⚙️ Configuración).`);
+function xaiKey() {
+  const key = openKey(loadAssistant().xaiKey);
+  if (!key) throw new Error('Falta la clave de xAI (⚙️ Configuración).');
   return key;
 }
-// Lee el error de Groq o xAI. "retiredModel" indica que el modelo ya no existe y conviene probar otro.
-async function apiError(name, res) {
+// Lee el error de xAI. "retiredModel" indica que el modelo ya no existe y conviene probar otro.
+async function xaiError(res) {
   let detail = '', code = '';
   try {
     const j = await res.json();
@@ -261,20 +260,18 @@ async function apiError(name, res) {
     code = String((j.error && j.error.code) || j.code || '');
   } catch {}
   let err;
-  if (res.status === 401 || res.status === 403) err = new Error(`${name}: la clave no es válida o no tiene permiso.`);
-  else if (res.status === 429) err = new Error(`${name}: se alcanzó el límite de uso o no hay saldo. Espera un momento.`);
-  else err = new Error(`${name} ${res.status}: ${detail.slice(0, 200)}`);
+  if (res.status === 401 || res.status === 403) err = new Error('Grok: la clave no es válida, no tiene permiso o la cuenta no tiene saldo.');
+  else if (res.status === 429) err = new Error('Grok: se alcanzó el límite de uso. Espera un momento.');
+  else err = new Error(`Grok ${res.status}: ${detail.slice(0, 200)}`);
   err.retiredModel = res.status === 404 || /decommission|deprecat|not.?found|does not exist|model_not_found|invalid model|unknown model/i.test(code + ' ' + detail);
   return err;
 }
 
 ipcMain.handle('assistant:getConfig', () => {
   const c = loadAssistant();
-  const groq = openKey(c.groqKey), xai = openKey(c.xaiKey);
+  const xai = openKey(c.xaiKey);
   return {
-    groqKey: mask(groq),
     xaiKey: mask(xai),
-    hasGroq: !!groq,
     hasXai: !!xai,
     brandContext: c.brandContext || '',
     silenceSec: c.silenceSec || 8,
@@ -285,15 +282,13 @@ ipcMain.handle('assistant:getConfig', () => {
 ipcMain.handle('assistant:setConfig', (_e, p) => {
   const c = loadAssistant();
   // Si el campo sigue mostrando la clave enmascarada (••••1234) se deja igual; si se borró, se quita.
-  for (const k of KEYS) {
-    const v = typeof p[k] === 'string' ? p[k].trim() : null;
-    if (v === null || v.startsWith('••')) continue;
-    if (v) c[k] = sealKey(v); else delete c[k];
-    if (k === 'xaiKey') grokModel = grokIds = null; // otra cuenta puede tener otros modelos
+  const v = typeof p.xaiKey === 'string' ? p.xaiKey.trim() : null;
+  if (v !== null && !v.startsWith('••')) {
+    if (v) c.xaiKey = sealKey(v); else delete c.xaiKey;
+    grokModel = grokModels = null; // otra cuenta puede tener otros modelos
   }
-  // La v0.5.5 usaba Gemini para las preguntas; esa clave ya no se necesita.
-  delete c.geminiKey;
-  delete c.geminiModel;
+  // Las v0.5.5 y v0.5.6 usaban Gemini y Groq; esas claves ya no se necesitan.
+  for (const k of ['geminiKey', 'geminiModel', 'groqKey']) delete c[k];
   if (typeof p.brandContext === 'string') c.brandContext = p.brandContext.slice(0, 4000);
   if (Number.isFinite(p.silenceSec)) c.silenceSec = p.silenceSec;
   if (Number.isFinite(p.gapSec)) c.gapSec = p.gapSec;
@@ -301,57 +296,60 @@ ipcMain.handle('assistant:setConfig', (_e, p) => {
   return { ok: true };
 });
 
-// ---- Groq escucha: audio → texto ----
-let whisperIdx = 0;
+// ---- Grok escucha: audio → texto (POST /v1/stt) ----
 ipcMain.handle('assistant:transcribe', async (_e, { bytes }) => {
-  const key = needKey('groqKey', 'Groq');
-  for (;;) {
-    const form = new FormData();
-    form.append('file', new Blob([bytes], { type: 'audio/webm' }), 'audio.webm');
-    form.append('model', GROQ_WHISPER[whisperIdx]);
-    form.append('language', 'es');
-    form.append('temperature', '0');
-    form.append('response_format', 'json');
-    const res = await fetch(`${GROQ_API}/audio/transcriptions`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${key}` },
-      body: form,
-      signal: AbortSignal.timeout(45000),
-    });
-    if (res.ok) return { text: String((await res.json()).text || '').trim() };
-    const err = await apiError('Groq', res);
-    if (err.retiredModel && whisperIdx < GROQ_WHISPER.length - 1) { whisperIdx++; continue; }
-    throw err;
-  }
+  const key = xaiKey();
+  const form = new FormData();
+  // Los campos van antes del archivo: xAI pide que "file" sea el último.
+  form.append('model', XAI_STT_MODEL);
+  form.append('language', 'es-MX');
+  form.append('format', 'true'); // números y precios escritos: "$350" en vez de "trescientos cincuenta"
+  form.append('file', new Blob([bytes], { type: 'audio/webm' }), 'audio.webm');
+  const res = await fetch(`${XAI_API}/stt`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${key}` },
+    body: form,
+    signal: AbortSignal.timeout(45000),
+  });
+  if (!res.ok) throw await xaiError(res);
+  return { text: String((await res.json()).text || '').trim() };
 });
 
-// ---- Grok arma las preguntas: texto → lista ----
-let grokModel = null;            // modelo elegido para esta sesión
-let grokIds = null;              // modelos de la cuenta de xAI (se piden una sola vez)
+// ---- Grok arma las preguntas: texto → lista (POST /v1/responses) ----
+let grokModel = null;            // { id, effort } elegido para esta sesión
+let grokModels = null;           // modelos de la cuenta (GET /v1/models), se piden una sola vez
 const retiredGrok = new Set();   // modelos que xAI ya no tiene
-// De los modelos de texto de la cuenta, prefiere los rápidos sin razonamiento (responden en
-// 1-2 s y cuestan menos) y, entre ellos, la versión más nueva.
-function rankGrok(ids) {
-  const ver = (id) => { const m = id.match(/grok-(\d+)(?:[-.](\d+))?/); return m ? Number(m[1]) + (m[2] && m[2].length <= 2 ? Number(m[2]) / 10 : 0) : 0; };
-  const score = (id) => (/non-reasoning/.test(id) ? 400 : 0) + (/fast/.test(id) ? 200 : 0) + (/mini/.test(id) ? 50 : 0) + ver(id);
-  return ids.filter((id) => /grok/i.test(id) && !NOT_TEXT.test(id)).sort((a, b) => score(b) - score(a));
+// Esfuerzo de razonamiento más bajo que acepta el modelo: estas preguntas no necesitan pensar mucho
+// y así responde más rápido y cuesta menos.
+const lowestEffort = (m) => {
+  const opts = (m.capabilities && m.capabilities.reasoning_effort) || [];
+  return ['none', 'minimal', 'low'].find((e) => opts.includes(e)) || null;
+};
+// De los modelos de texto de la cuenta: primero los que no razonan (responden en 1-2 s),
+// luego el más barato y, si empatan, el más nuevo.
+function rankGrok(models) {
+  const price = (m) => (m.prompt_text_token_price || 0) + (m.completion_text_token_price || 0);
+  const fast = (m) => (/non-reasoning/.test(m.id) || (m.capabilities && m.capabilities.reasoning_effort && !m.capabilities.reasoning_effort.length) ? 1 : 0);
+  return models
+    .filter((m) => m && m.id && !NOT_TEXT.test(m.id) && m.image_price == null && m.prompt_text_token_price != null)
+    .sort((a, b) => fast(b) - fast(a) || price(a) - price(b) || (b.created || 0) - (a.created || 0));
 }
 async function pickGrokModel(key) {
   const fixed = loadAssistant().xaiModel;
-  if (fixed && !retiredGrok.has(fixed)) return fixed;
-  if (grokModel && !retiredGrok.has(grokModel)) return grokModel;
-  if (!grokIds) {
+  if (fixed && !retiredGrok.has(fixed)) return { id: fixed, effort: null };
+  if (grokModel && !retiredGrok.has(grokModel.id)) return grokModel;
+  if (!grokModels) {
     try {
       const res = await fetch(`${XAI_API}/models`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15000) });
-      if (res.ok) grokIds = ((await res.json()).data || []).map((m) => m.id);
-      else if (res.status === 401 || res.status === 403) throw await apiError('Grok', res);
+      if (res.ok) grokModels = (await res.json()).data || [];
+      else if (res.status === 401 || res.status === 403) throw await xaiError(res);
     } catch (err) {
       if (/clave/.test(err.message)) throw err;
     }
   }
-  const ids = grokIds || [];
-  const candidates = (ids.length ? rankGrok(ids) : GROK_FALLBACK).filter((id) => !retiredGrok.has(id));
-  grokModel = candidates[0] || null;
+  const ranked = grokModels && grokModels.length ? rankGrok(grokModels).map((m) => ({ id: m.id, effort: lowestEffort(m) })) : [];
+  const list = (ranked.length ? ranked : GROK_FALLBACK.map((id) => ({ id, effort: null }))).filter((m) => !retiredGrok.has(m.id));
+  grokModel = list[0] || null;
   if (!grokModel) throw new Error('Grok: no encontré un modelo de texto disponible en tu cuenta de xAI.');
   return grokModel;
 }
@@ -359,6 +357,13 @@ async function pickGrokModel(key) {
 // Conserva las que siguen encajando con lo que se habla, cambia las demás
 // y nunca repite las que ya se usaron o se descartaron.
 const QUESTION_COUNT = 5;
+const QUESTIONS_SCHEMA = {
+  type: 'object',
+  properties: {
+    preguntas: { type: 'array', items: { type: 'string', maxLength: 160 }, minItems: QUESTION_COUNT, maxItems: QUESTION_COUNT },
+  },
+  required: ['preguntas'],
+};
 const REASONS = {
   start: 'Empieza la escucha: arma la primera lista.',
   context: 'La plática avanzó: actualiza la lista según lo último que se dijo.',
@@ -389,27 +394,37 @@ function parseQuestions(raw) {
     .filter((q) => q.length > 2 && !seen.has(q.toLowerCase()) && seen.add(q.toLowerCase()))
     .slice(0, QUESTION_COUNT);
 }
+// Junta el texto de la respuesta: output[] → message → content[] → output_text.
+function responseText(data) {
+  if (typeof data.output_text === 'string') return data.output_text;
+  return (data.output || [])
+    .filter((o) => o && o.type === 'message')
+    .flatMap((o) => o.content || [])
+    .filter((c) => c && (c.type === 'output_text' || c.type === 'text'))
+    .map((c) => c.text || '')
+    .join('');
+}
 
 ipcMain.handle('assistant:questions', async (_e, { reason, silenceSec, transcript, current, avoid }) => {
-  const key = needKey('xaiKey', 'Grok (xAI)');
+  const key = xaiKey();
   const brand = (loadAssistant().brandContext || '').trim() || 'Sin contexto de marca.';
   const bullets = (arr) => (arr || []).slice(0, 40).map((s) => '- ' + s).join('\n') || '(ninguna)';
-  const system = `Eres parte del equipo de producción de un live de TikTok. Preparas preguntas que una persona del equipo escribirá a mano en el chat del live para que el host las responda y la plática siga viva. Tú no publicas nada: solo propones.
+  const instructions = `Eres parte del equipo de producción de un live de TikTok. Preparas preguntas que una persona del equipo escribirá a mano en el chat del live para que el host las responda y la plática siga viva. Tú no publicas nada: solo propones.
 
 Contexto de marca:
 ${brand}
 
 Reglas:
-- Devuelve exactamente ${QUESTION_COUNT} preguntas distintas entre sí, en español.
+- Devuelve exactamente ${QUESTION_COUNT} preguntas distintas entre sí, en español de México.
 - Cada una de máximo 100 caracteres, escrita como la pondría un espectador real en el chat: natural y breve, sin hashtags, como mucho un emoji.
 - Mezcla tipos: sobre el producto (precio, tallas, envío, cómo se usa), sobre lo que el host acaba de decir, y alguna más abierta o personal.
 - Básate en lo que se está hablando ahora (lo último de la transcripción pesa más); si no hay transcripción, usa el contexto de marca.
 - Nada de spam, de "sígueme" ni frases de bot.
 - Nunca repitas ni parafrasees una pregunta ya usada o descartada.
 - De la lista actual, conserva tal cual las que sigan encajando y reemplaza las que ya no.
-- Responde solo con JSON, sin texto antes ni después, con esta forma: {"preguntas": ["...", "..."]}`;
+- Responde con JSON: {"preguntas": ["...", "..."]}`;
   const why = reason === 'silence' ? REASONS.silence(silenceSec) : (REASONS[reason] || REASONS.context);
-  const user = `${why}
+  const input = `${why}
 
 Lista actual:
 ${bullets(current)}
@@ -420,33 +435,34 @@ ${bullets(avoid)}
 Transcripción reciente (lo último es lo más nuevo):
 """
 ${String(transcript || '').slice(-3000) || '(sin audio todavía)'}
-"""
-
-Devuelve el JSON con ${QUESTION_COUNT} preguntas.`;
+"""`;
   // Si xAI retiró el modelo, se prueba con el siguiente disponible (máximo 3 intentos).
   for (let attempt = 0; ; attempt++) {
     const model = await pickGrokModel(key);
-    const res = await fetch(`${XAI_API}/chat/completions`, {
+    const body = {
+      model: model.id,
+      instructions,
+      input,
+      temperature: 0.9,
+      max_output_tokens: 800,
+      store: false, // xAI no guarda la transcripción ni la respuesta
+      text: { format: { type: 'json_schema', name: 'preguntas_chat', schema: QUESTIONS_SCHEMA } },
+    };
+    if (model.effort) body.reasoning = { effort: model.effort };
+    const res = await fetch(`${XAI_API}/responses`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-      body: JSON.stringify({
-        model,
-        messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
-        temperature: 0.9,
-        max_tokens: 2000,
-      }),
-      signal: AbortSignal.timeout(45000),
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(60000),
     });
     if (!res.ok) {
-      const err = await apiError('Grok', res);
-      if (err.retiredModel && attempt < 2) { retiredGrok.add(model); grokModel = null; continue; }
+      const err = await xaiError(res);
+      if (err.retiredModel && attempt < 2) { retiredGrok.add(model.id); grokModel = null; continue; }
       throw err;
     }
-    const data = await res.json();
-    const msg = (data.choices && data.choices[0] && data.choices[0].message) || {};
-    const questions = parseQuestions(String(msg.content || '').trim());
+    const questions = parseQuestions(responseText(await res.json()).trim());
     if (!questions.length) throw new Error('Grok no devolvió preguntas. Intenta ↻ Actualizar.');
-    return { questions, model };
+    return { questions, model: model.id };
   }
 });
 

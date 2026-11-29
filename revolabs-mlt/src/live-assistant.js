@@ -1,5 +1,5 @@
 // src/live-assistant.js — Asistente de producción
-// Escucha el audio de la computadora, Groq lo transcribe y Grok (xAI) mantiene una lista de
+// Escucha el audio de la computadora y Grok (xAI) lo transcribe y mantiene una lista de
 // preguntas para el chat del live que se va renovando según lo que se está hablando.
 // No envía nada a TikTok: la persona elige una pregunta, la copia y la manda a mano.
 (function () {
@@ -62,24 +62,22 @@
   // ---------- Configuración ----------
   async function refreshConfigUI() {
     const cfg = await window.app.assistantGetConfig();
-    $('assistantGroq').value = cfg.groqKey || '';
     $('assistantXai').value = cfg.xaiKey || '';
     $('assistantBrand').value = cfg.brandContext || '';
     settings.silenceSec = cfg.silenceSec || settings.silenceSec;
     settings.gapSec = cfg.gapSec || settings.gapSec;
     $('assistantSilence').value = settings.silenceSec;
     $('assistantGap').value = settings.gapSec;
-    keysText = `Groq (escucha): ${cfg.hasGroq ? '✓' : '✗ falta la clave'} · Grok (preguntas): ${cfg.hasXai ? '✓' : '✗ falta la clave'}`;
+    keysText = `Grok (xAI): ${cfg.hasXai ? '✓ listo para escuchar y armar preguntas' : '✗ falta la clave'}`;
     showKeys();
     // Sin claves, la configuración se abre sola para que se vea qué falta.
-    if (!cfg.hasGroq || !cfg.hasXai) $('assistantConfig').open = true;
+    if (!cfg.hasXai) $('assistantConfig').open = true;
   }
 
   async function saveConfig() {
     readNumbers();
     try {
       await window.app.assistantSetConfig({
-        groqKey: $('assistantGroq').value,
         xaiKey: $('assistantXai').value,
         brandContext: $('assistantBrand').value,
         silenceSec: settings.silenceSec,
@@ -164,7 +162,7 @@
   }
 
   // Cada pedazo se graba con un MediaRecorder nuevo. Con un solo MediaRecorder y start(30000),
-  // solo el primer pedazo trae la cabecera del archivo y Groq rechaza todos los demás.
+  // solo el primer pedazo trae la cabecera del archivo y el servicio rechaza todos los demás.
   function startSegment() {
     const chunks = [];
     const rec = new MediaRecorder(new MediaStream([track]), { mimeType: 'audio/webm;codecs=opus', audioBitsPerSecond: 32000 });
