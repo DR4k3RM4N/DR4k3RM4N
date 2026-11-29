@@ -218,16 +218,20 @@ app.on('web-contents-created', (_e, contents) => {
 });
 
 // ---------- Asistente de producción ----------
-// Todo con Grok (xAI): escucha el audio de la computadora (Speech to Text) y arma una lista de
-// preguntas (Responses API) para que el equipo las mande a mano en el chat. La app no escribe
-// nada en TikTok. La clave se guarda cifrada con el sistema (DPAPI en Windows, Llavero en Mac).
-// Documentación: docs.x.ai → Speech to Text, Responses, Structured Outputs, Models.
-const XAI_API = 'https://api.x.ai/v1';
-const XAI_STT_MODEL = 'grok-voice-transcribe-2.0';
-// Si no se puede leer la lista de modelos de la cuenta, se prueban estos en orden.
-// Se puede fijar uno sin recompilar con "xaiModel" en asistente.json.
-const GROK_FALLBACK = ['grok-4.20-0309-non-reasoning', 'grok-4.3', 'grok-4.7'];
-const NOT_TEXT = /imagine|image|video|voice|transcribe|tts|speech|embed|multi-agent/i;
+// Todo con Groq (una sola clave, gsk_…): Whisper escucha el audio de la computadora y un modelo
+// de texto arma una lista de preguntas para que el equipo las mande a mano en el chat.
+// La app no escribe nada en TikTok. La clave se guarda cifrada con el sistema (DPAPI en Windows,
+// Llavero en Mac). Documentación: console.groq.com/docs (models, speech-to-text, reasoning,
+// structured-outputs, deprecations).
+const GROQ_API = 'https://api.groq.com/openai/v1';
+const GROQ_WHISPER = ['whisper-large-v3-turbo', 'whisper-large-v3'];
+// Modelos de texto en orden de preferencia (los Llama 3.x quedaron solo para Enterprise en agosto
+// de 2026). Se usa el primero que la cuenta tenga activo; se puede fijar otro sin recompilar con
+// "groqChatModel" en asistente.json.
+const GROQ_CHAT = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
+const NOT_CHAT = /whisper|tts|orpheus|playai|guard|safeguard|compound|distil|allam/i;
+// Modelos que aceptan JSON con esquema estricto y razonamiento bajo (según la documentación de Groq).
+const STRICT_JSON = /^openai\/gpt-oss-(20b|120b)$|^qwen\/qwen3\.8|^meta-models\/muse-spark/;
 const assistantFile = () => path.join(app.getPath('userData'), 'asistente.json');
 function loadAssistant() {
   try { return JSON.parse(fs.readFileSync(assistantFile(), 'utf8')); } catch { return {}; }
@@ -246,33 +250,34 @@ function openKey(o) {
   return o.plain || '';
 }
 const mask = (k) => (k ? '••••' + k.slice(-4) : '');
-function xaiKey() {
-  const key = openKey(loadAssistant().xaiKey);
-  if (!key) throw new Error('Falta la clave de xAI (⚙️ Configuración).');
+function groqKey() {
+  const key = openKey(loadAssistant().groqKey);
+  if (!key) throw new Error('Falta la clave de Groq (⚙️ Configuración).');
   return key;
 }
-// Lee el error de xAI. "retiredModel" indica que el modelo ya no existe y conviene probar otro.
-async function xaiError(res) {
+// Lee el error de Groq. "retiredModel" indica que el modelo ya no existe o la cuenta no lo tiene,
+// y conviene probar otro.
+async function groqError(res) {
   let detail = '', code = '';
   try {
     const j = await res.json();
-    detail = String((j.error && (j.error.message || j.error)) || j.message || '');
-    code = String((j.error && j.error.code) || j.code || '');
+    detail = String((j.error && (j.error.message || j.error)) || '');
+    code = String((j.error && j.error.code) || '');
   } catch {}
   let err;
-  if (res.status === 401 || res.status === 403) err = new Error('Grok: la clave no es válida, no tiene permiso o la cuenta no tiene saldo.');
-  else if (res.status === 429) err = new Error('Grok: se alcanzó el límite de uso. Espera un momento.');
-  else err = new Error(`Grok ${res.status}: ${detail.slice(0, 200)}`);
-  err.retiredModel = res.status === 404 || /decommission|deprecat|not.?found|does not exist|model_not_found|invalid model|unknown model/i.test(code + ' ' + detail);
+  if (res.status === 401) err = new Error('Groq: la clave no es válida.');
+  else if (res.status === 429) err = new Error('Groq: se alcanzó el límite de uso. Espera un momento.');
+  else err = new Error(`Groq ${res.status}: ${detail.slice(0, 200)}`);
+  err.retiredModel = res.status === 404 || /decommission|deprecat|not.?found|does not exist|model_not_found|model_permission|not have access|enterprise/i.test(code + ' ' + detail);
   return err;
 }
 
 ipcMain.handle('assistant:getConfig', () => {
   const c = loadAssistant();
-  const xai = openKey(c.xaiKey);
+  const groq = openKey(c.groqKey);
   return {
-    xaiKey: mask(xai),
-    hasXai: !!xai,
+    groqKey: mask(groq),
+    hasGroq: !!groq,
     brandContext: c.brandContext || '',
     silenceSec: c.silenceSec || 8,
     gapSec: c.gapSec || 30,
@@ -282,13 +287,13 @@ ipcMain.handle('assistant:getConfig', () => {
 ipcMain.handle('assistant:setConfig', (_e, p) => {
   const c = loadAssistant();
   // Si el campo sigue mostrando la clave enmascarada (••••1234) se deja igual; si se borró, se quita.
-  const v = typeof p.xaiKey === 'string' ? p.xaiKey.trim() : null;
+  const v = typeof p.groqKey === 'string' ? p.groqKey.trim() : null;
   if (v !== null && !v.startsWith('••')) {
-    if (v) c.xaiKey = sealKey(v); else delete c.xaiKey;
-    grokModel = grokModels = null; // otra cuenta puede tener otros modelos
+    if (v) c.groqKey = sealKey(v); else delete c.groqKey;
+    chatModel = chatIds = null; // otra cuenta puede tener otros modelos
   }
-  // Las v0.5.5 y v0.5.6 usaban Gemini y Groq; esas claves ya no se necesitan.
-  for (const k of ['geminiKey', 'geminiModel', 'groqKey']) delete c[k];
+  // Versiones de prueba anteriores usaban Gemini o xAI; esas claves ya no se necesitan.
+  for (const k of ['geminiKey', 'geminiModel', 'xaiKey', 'xaiModel']) delete c[k];
   if (typeof p.brandContext === 'string') c.brandContext = p.brandContext.slice(0, 4000);
   if (Number.isFinite(p.silenceSec)) c.silenceSec = p.silenceSec;
   if (Number.isFinite(p.gapSec)) c.gapSec = p.gapSec;
@@ -296,62 +301,54 @@ ipcMain.handle('assistant:setConfig', (_e, p) => {
   return { ok: true };
 });
 
-// ---- Grok escucha: audio → texto (POST /v1/stt) ----
+// ---- Escuchar: audio → texto (Whisper) ----
+let whisperIdx = 0;
 ipcMain.handle('assistant:transcribe', async (_e, { bytes }) => {
-  const key = xaiKey();
-  const form = new FormData();
-  // Los campos van antes del archivo: xAI pide que "file" sea el último.
-  form.append('model', XAI_STT_MODEL);
-  form.append('language', 'es-MX');
-  form.append('format', 'true'); // números y precios escritos: "$350" en vez de "trescientos cincuenta"
-  form.append('file', new Blob([bytes], { type: 'audio/webm' }), 'audio.webm');
-  const res = await fetch(`${XAI_API}/stt`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${key}` },
-    body: form,
-    signal: AbortSignal.timeout(45000),
-  });
-  if (!res.ok) throw await xaiError(res);
-  return { text: String((await res.json()).text || '').trim() };
+  const key = groqKey();
+  for (;;) {
+    const form = new FormData();
+    form.append('model', GROQ_WHISPER[whisperIdx]);
+    form.append('language', 'es');
+    form.append('temperature', '0');
+    form.append('response_format', 'json');
+    form.append('file', new Blob([bytes], { type: 'audio/webm' }), 'audio.webm');
+    const res = await fetch(`${GROQ_API}/audio/transcriptions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}` },
+      body: form,
+      signal: AbortSignal.timeout(45000),
+    });
+    if (res.ok) return { text: String((await res.json()).text || '').trim() };
+    const err = await groqError(res);
+    if (err.retiredModel && whisperIdx < GROQ_WHISPER.length - 1) { whisperIdx++; continue; }
+    throw err;
+  }
 });
 
-// ---- Grok arma las preguntas: texto → lista (POST /v1/responses) ----
-let grokModel = null;            // { id, effort } elegido para esta sesión
-let grokModels = null;           // modelos de la cuenta (GET /v1/models), se piden una sola vez
-const retiredGrok = new Set();   // modelos que xAI ya no tiene
-// Esfuerzo de razonamiento más bajo que acepta el modelo: estas preguntas no necesitan pensar mucho
-// y así responde más rápido y cuesta menos.
-const lowestEffort = (m) => {
-  const opts = (m.capabilities && m.capabilities.reasoning_effort) || [];
-  return ['none', 'minimal', 'low'].find((e) => opts.includes(e)) || null;
-};
-// De los modelos de texto de la cuenta: primero los que no razonan (responden en 1-2 s),
-// luego el más barato y, si empatan, el más nuevo.
-function rankGrok(models) {
-  const price = (m) => (m.prompt_text_token_price || 0) + (m.completion_text_token_price || 0);
-  const fast = (m) => (/non-reasoning/.test(m.id) || (m.capabilities && m.capabilities.reasoning_effort && !m.capabilities.reasoning_effort.length) ? 1 : 0);
-  return models
-    .filter((m) => m && m.id && !NOT_TEXT.test(m.id) && m.image_price == null && m.prompt_text_token_price != null)
-    .sort((a, b) => fast(b) - fast(a) || price(a) - price(b) || (b.created || 0) - (a.created || 0));
-}
-async function pickGrokModel(key) {
-  const fixed = loadAssistant().xaiModel;
-  if (fixed && !retiredGrok.has(fixed)) return { id: fixed, effort: null };
-  if (grokModel && !retiredGrok.has(grokModel.id)) return grokModel;
-  if (!grokModels) {
+// ---- Preguntas: texto → lista ----
+let chatModel = null;            // modelo elegido para esta sesión
+let chatIds = null;              // modelos activos de la cuenta (GET /models), se piden una sola vez
+const retiredChat = new Set();   // modelos que Groq ya no tiene o la cuenta no puede usar
+async function pickChatModel(key) {
+  const fixed = loadAssistant().groqChatModel;
+  if (fixed && !retiredChat.has(fixed)) return fixed;
+  if (chatModel && !retiredChat.has(chatModel)) return chatModel;
+  if (!chatIds) {
     try {
-      const res = await fetch(`${XAI_API}/models`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15000) });
-      if (res.ok) grokModels = (await res.json()).data || [];
-      else if (res.status === 401 || res.status === 403) throw await xaiError(res);
+      const res = await fetch(`${GROQ_API}/models`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15000) });
+      if (res.ok) chatIds = ((await res.json()).data || []).filter((m) => m.active !== false).map((m) => m.id);
+      else if (res.status === 401) throw await groqError(res);
     } catch (err) {
       if (/clave/.test(err.message)) throw err;
     }
   }
-  const ranked = grokModels && grokModels.length ? rankGrok(grokModels).map((m) => ({ id: m.id, effort: lowestEffort(m) })) : [];
-  const list = (ranked.length ? ranked : GROK_FALLBACK.map((id) => ({ id, effort: null }))).filter((m) => !retiredGrok.has(m.id));
-  grokModel = list[0] || null;
-  if (!grokModel) throw new Error('Grok: no encontré un modelo de texto disponible en tu cuenta de xAI.');
-  return grokModel;
+  const ids = chatIds || [];
+  const usable = (id) => !retiredChat.has(id);
+  chatModel = GROQ_CHAT.find((id) => usable(id) && (!ids.length || ids.includes(id)))
+    || ids.find((id) => usable(id) && !NOT_CHAT.test(id))
+    || null;
+  if (!chatModel) throw new Error('Groq: no encontré un modelo de texto disponible en tu cuenta.');
+  return chatModel;
 }
 
 // Conserva las que siguen encajando con lo que se habla, cambia las demás
@@ -359,10 +356,9 @@ async function pickGrokModel(key) {
 const QUESTION_COUNT = 5;
 const QUESTIONS_SCHEMA = {
   type: 'object',
-  properties: {
-    preguntas: { type: 'array', items: { type: 'string', maxLength: 160 }, minItems: QUESTION_COUNT, maxItems: QUESTION_COUNT },
-  },
+  properties: { preguntas: { type: 'array', items: { type: 'string' } } },
   required: ['preguntas'],
+  additionalProperties: false,
 };
 const REASONS = {
   start: 'Empieza la escucha: arma la primera lista.',
@@ -394,22 +390,12 @@ function parseQuestions(raw) {
     .filter((q) => q.length > 2 && !seen.has(q.toLowerCase()) && seen.add(q.toLowerCase()))
     .slice(0, QUESTION_COUNT);
 }
-// Junta el texto de la respuesta: output[] → message → content[] → output_text.
-function responseText(data) {
-  if (typeof data.output_text === 'string') return data.output_text;
-  return (data.output || [])
-    .filter((o) => o && o.type === 'message')
-    .flatMap((o) => o.content || [])
-    .filter((c) => c && (c.type === 'output_text' || c.type === 'text'))
-    .map((c) => c.text || '')
-    .join('');
-}
 
 ipcMain.handle('assistant:questions', async (_e, { reason, silenceSec, transcript, current, avoid }) => {
-  const key = xaiKey();
+  const key = groqKey();
   const brand = (loadAssistant().brandContext || '').trim() || 'Sin contexto de marca.';
   const bullets = (arr) => (arr || []).slice(0, 40).map((s) => '- ' + s).join('\n') || '(ninguna)';
-  const instructions = `Eres parte del equipo de producción de un live de TikTok. Preparas preguntas que una persona del equipo escribirá a mano en el chat del live para que el host las responda y la plática siga viva. Tú no publicas nada: solo propones.
+  const system = `Eres parte del equipo de producción de un live de TikTok. Preparas preguntas que una persona del equipo escribirá a mano en el chat del live para que el host las responda y la plática siga viva. Tú no publicas nada: solo propones.
 
 Contexto de marca:
 ${brand}
@@ -422,9 +408,9 @@ Reglas:
 - Nada de spam, de "sígueme" ni frases de bot.
 - Nunca repitas ni parafrasees una pregunta ya usada o descartada.
 - De la lista actual, conserva tal cual las que sigan encajando y reemplaza las que ya no.
-- Responde con JSON: {"preguntas": ["...", "..."]}`;
+- Responde solo con JSON con esta forma: {"preguntas": ["...", "..."]}`;
   const why = reason === 'silence' ? REASONS.silence(silenceSec) : (REASONS[reason] || REASONS.context);
-  const input = `${why}
+  const user = `${why}
 
 Lista actual:
 ${bullets(current)}
@@ -435,34 +421,42 @@ ${bullets(avoid)}
 Transcripción reciente (lo último es lo más nuevo):
 """
 ${String(transcript || '').slice(-3000) || '(sin audio todavía)'}
-"""`;
-  // Si xAI retiró el modelo, se prueba con el siguiente disponible (máximo 3 intentos).
+"""
+
+Devuelve el JSON con ${QUESTION_COUNT} preguntas.`;
+  // Si Groq retiró el modelo, se prueba con el siguiente disponible (máximo 3 intentos).
   for (let attempt = 0; ; attempt++) {
-    const model = await pickGrokModel(key);
+    const model = await pickChatModel(key);
     const body = {
-      model: model.id,
-      instructions,
-      input,
+      model,
+      messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
       temperature: 0.9,
-      max_output_tokens: 800,
-      store: false, // xAI no guarda la transcripción ni la respuesta
-      text: { format: { type: 'json_schema', name: 'preguntas_chat', schema: QUESTIONS_SCHEMA } },
+      max_completion_tokens: 2000,
     };
-    if (model.effort) body.reasoning = { effort: model.effort };
-    const res = await fetch(`${XAI_API}/responses`, {
+    if (STRICT_JSON.test(model)) {
+      // JSON garantizado y poco razonamiento: responde en ~1 s y cuesta menos.
+      body.response_format = { type: 'json_schema', json_schema: { name: 'preguntas_chat', strict: true, schema: QUESTIONS_SCHEMA } };
+      body.reasoning_effort = 'low';
+      if (/gpt-oss/.test(model)) body.include_reasoning = false;
+    } else {
+      body.response_format = { type: 'json_object' };
+    }
+    const res = await fetch(`${GROQ_API}/chat/completions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(60000),
+      signal: AbortSignal.timeout(45000),
     });
     if (!res.ok) {
-      const err = await xaiError(res);
-      if (err.retiredModel && attempt < 2) { retiredGrok.add(model.id); grokModel = null; continue; }
+      const err = await groqError(res);
+      if (err.retiredModel && attempt < 2) { retiredChat.add(model); chatModel = null; continue; }
       throw err;
     }
-    const questions = parseQuestions(responseText(await res.json()).trim());
-    if (!questions.length) throw new Error('Grok no devolvió preguntas. Intenta ↻ Actualizar.');
-    return { questions, model: model.id };
+    const data = await res.json();
+    const msg = (data.choices && data.choices[0] && data.choices[0].message) || {};
+    const questions = parseQuestions(String(msg.content || '').trim());
+    if (!questions.length) throw new Error('Groq no devolvió preguntas. Intenta ↻ Actualizar.');
+    return { questions, model };
   }
 });
 

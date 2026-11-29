@@ -1,5 +1,5 @@
 // src/live-assistant.js — Asistente de producción
-// Escucha el audio de la computadora y Grok (xAI) lo transcribe y mantiene una lista de
+// Escucha el audio de la computadora y Groq lo transcribe y mantiene una lista de
 // preguntas para el chat del live que se va renovando según lo que se está hablando.
 // No envía nada a TikTok: la persona elige una pregunta, la copia y la manda a mano.
 (function () {
@@ -62,23 +62,23 @@
   // ---------- Configuración ----------
   async function refreshConfigUI() {
     const cfg = await window.app.assistantGetConfig();
-    $('assistantXai').value = cfg.xaiKey || '';
+    $('assistantGroq').value = cfg.groqKey || '';
     $('assistantBrand').value = cfg.brandContext || '';
     settings.silenceSec = cfg.silenceSec || settings.silenceSec;
     settings.gapSec = cfg.gapSec || settings.gapSec;
     $('assistantSilence').value = settings.silenceSec;
     $('assistantGap').value = settings.gapSec;
-    keysText = `Grok (xAI): ${cfg.hasXai ? '✓ listo para escuchar y armar preguntas' : '✗ falta la clave'}`;
+    keysText = `Groq: ${cfg.hasGroq ? '✓ listo para escuchar y armar preguntas' : '✗ falta la clave'}`;
     showKeys();
     // Sin claves, la configuración se abre sola para que se vea qué falta.
-    if (!cfg.hasXai) $('assistantConfig').open = true;
+    if (!cfg.hasGroq) $('assistantConfig').open = true;
   }
 
   async function saveConfig() {
     readNumbers();
     try {
       await window.app.assistantSetConfig({
-        xaiKey: $('assistantXai').value,
+        groqKey: $('assistantGroq').value,
         brandContext: $('assistantBrand').value,
         silenceSec: settings.silenceSec,
         gapSec: settings.gapSec,

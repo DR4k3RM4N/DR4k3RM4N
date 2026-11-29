@@ -1,6 +1,12 @@
 # RevoLabs MLT · Monitor de Lives de TikTok
 
-Versión **0.5.7** · © 2026 Revo Labs · Uso interno.
+Versión **0.5.8** · © 2026 Revo Labs · Uso interno.
+
+## Novedades de la v0.5.8
+
+- **🎧 Asistente: todo con Groq, una sola clave.** Groq escucha y transcribe el audio del live, y también arma la lista de preguntas. La clave es la de **Groq** (empieza con `gsk_`, se saca en console.groq.com). Las claves de Gemini y xAI de las versiones de prueba ya no se usan y se borran al guardar.
+- Modelos de Groq vigentes en noviembre de 2026: `whisper-large-v3-turbo` para escuchar y `openai/gpt-oss-120b` para las preguntas. Los modelos Llama que usaba la v0.5.6 ya no están disponibles para cuentas normales desde el 16 de agosto de 2026. Si Groq retira un modelo, la app pasa sola al siguiente.
+- Costo aproximado con los precios de Groq: escuchar cuesta USD 0.04 por hora de audio y cada actualización de la lista menos de USD 0.001. En total son menos de USD 0.10 por hora.
 
 ## Novedades de la v0.5.7
 
@@ -86,9 +92,9 @@ Tu lista de lives, tus notas y tu sesión de las versiones anteriores se conserv
 
 ## Instalar
 
-- **Windows:** extrae `RevoLabs-MLT-0.5.7-Windows.zip` y abre `RevoLabs-MLT-0.5.7.exe`. Si sale "Windows protegió su PC", pulsa "Más información" y luego "Ejecutar de todas formas".
-- **Mac Apple Silicon (M1–M4):** `RevoLabs-MLT-0.5.7-Mac-AppleSilicon.zip`.
-- **Mac Intel:** `RevoLabs-MLT-0.5.7-Mac-Intel.zip`.
+- **Windows:** extrae `RevoLabs-MLT-0.5.8-Windows.zip` y abre `RevoLabs-MLT-0.5.8.exe`. Si sale "Windows protegió su PC", pulsa "Más información" y luego "Ejecutar de todas formas".
+- **Mac Apple Silicon (M1–M4):** `RevoLabs-MLT-0.5.8-Mac-AppleSilicon.zip`.
+- **Mac Intel:** `RevoLabs-MLT-0.5.8-Mac-Intel.zip`.
   La primera vez ve a Ajustes del Sistema → Privacidad y seguridad → "Abrir de todas formas".
 
 ## Para desarrolladores
