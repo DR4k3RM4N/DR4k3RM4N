@@ -413,6 +413,11 @@ Claude real: se ve muy parecido a sus referencias. Gemini queda como opción (`M
   (Gigante v1) y `_poner_miniatura` nunca sube una `mini_v` vieja. Fábrica vieja: `render/miniatura-marca.jpg` (foto
   de `fabrica/material/fotos` cuyo título diga la marca, si no `fb.buscar_material` en `render/mini-marca`; gancho de
   `fabrica/guion.json` o `03-publicacion.md`), `fabrica.mini_v=3` y `miniatura_puesta=False` para resubirla.
+- **🧹 Marca rota «Aeroméxico? No: Aero California» (#026, 29 nov)**: `fb._marca_limpia` («X? No: Y»/«X no, Y» → Y; sin
+  ¿?, [investigar] ni espacios de más) en `proponer_temas` y `quienmato.nuevo_caso`. `quienmato._limpiar_marcas()` (una
+  vez, `oficina.json["marcas_limpias"]`) corrige casos y temas en fila sin cambiar id/carpeta: `mini_v=0` (se rehace
+  sola, respeta `mini_pausa_hasta`), `marca_descartada` (`_foto_heroe` no escoge sus fotos) y, si ya se subió sin
+  publicar, título nuevo con `youtube.editar_video`. `_gancho_de` también quita el renglón con la marca rota.
 
 ## 4. Pendientes y problemas conocidos
 - **✅ RESUELTO (nov 2026)**: plugin 1.3 activo + contraseña de aplicación nueva; `--probar-wordpress` da "FUNCIONA".

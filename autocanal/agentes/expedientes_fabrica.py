@@ -61,6 +61,27 @@ def _slug(texto: str, largo: int = 40) -> str:
     return re.sub(r"[^a-z0-9]+", "-", t).strip("-")[:largo].strip("-") or "caso"
 
 
+_CORRECCION = re.compile(r"^(.+?)(?:[?!.,]\s*|\s+)no\s*[:,]\s*(.+)$", re.IGNORECASE)
+
+
+def _limpiar(m: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[¿?]", " ", m)).strip(" :,;-")
+
+
+def _marca_limpia(m) -> str:
+    """El nombre de la marca tal cual va en título y miniatura. La propuesta automática a veces se corrige sola
+    («Aeroméxico? No: Aero California», «X no, Y»): se queda Y. Sin «¿?», sin [investigar] y sin espacios de más."""
+    m = re.sub(r"\[[^\]]*\]", " ", str(m or "")).strip()
+    r = _CORRECCION.match(m)
+    return _limpiar(r.group(2) if r else m)
+
+
+def _marca_descartada(m) -> str:
+    """De «X? No: Y», la X (la marca que NO es, para no escoger su foto); si no hay corrección, vacío."""
+    r = _CORRECCION.match(re.sub(r"\[[^\]]*\]", " ", str(m or "")).strip())
+    return _limpiar(r.group(1)) if r else ""
+
+
 def _leer(ruta: Path, defecto):
     return ex._leer_json(ruta, defecto)
 
@@ -207,6 +228,9 @@ def proponer_temas(canal: str = "quien_mato", n: int = 6) -> dict:
         lista = temas()
         nuevos = 0
         for x in r["temas"][:n]:
+            x["marca"] = _marca_limpia(x["marca"])  # 🧹 nada de «Aeroméxico? No: Aero California» (caso #026)
+            if len(x["marca"]) < 2:
+                continue
             tid = _slug(x["marca"])
             if any(y["id"] == tid for y in lista):
                 continue

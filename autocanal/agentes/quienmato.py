@@ -115,6 +115,7 @@ def nuevo_caso(tema: dict, numero: str | None = None, desde: Path | None = None)
     if not numero:  # el siguiente número libre, contando la oficina vieja y esta
         usados = [int(fb._siguiente_numero()) - 1] + [int(x[:3]) for x in estado()["casos"] if x[:3].isdigit()]
         numero = f"{max(usados) + 1:03d}"
+    tema = {**tema, "marca": fb._marca_limpia(tema["marca"]) or tema["marca"]}  # 🧹 «Aeroméxico? No: Aero California» → Aero California
     cid = f"{numero}-{re.sub(r'[^a-z0-9]+', '-', tema['marca'].lower()).strip('-')[:30]}"
     d = carpeta(cid)
     d.mkdir(parents=True, exist_ok=True)
@@ -159,6 +160,43 @@ def _migrar_viejos() -> None:
         fb._guardar_estado(old)
     except Exception as exc:  # noqa: BLE001
         print(f"  · quién mató: no pude migrar lo viejo: {exc}", flush=True)
+
+
+def _limpiar_marcas() -> None:
+    """Una vez: los casos y temas en fila con la marca rota («Aeroméxico? No: Aero California», caso #026) quedan con la
+    marca buena (sin cambiar id ni carpeta). La miniatura se rehace sola (mini_v=0, respetando la pausa de miniaturas)
+    sin la foto de la marca descartada; si el video ya se subió y no ha salido, se le corrige el título en YouTube."""
+    e = estado()
+    if e.get("marcas_limpias"):
+        return
+    e["marcas_limpias"] = True
+    _guardar_estado(e)
+    try:
+        for cid in e["casos"]:
+            c = caso(cid)
+            vieja = c.get("marca") or ""
+            nueva = fb._marca_limpia(vieja)
+            if not c or not nueva or nueva == vieja:
+                continue
+            gancho = re.sub(r"\s+", " ", re.sub(r"\[[^\]]*\]", " ", c.get("gancho") or "")).strip()
+            c = _poner(cid, marca=nueva, gancho=gancho, marca_descartada=fb._marca_descartada(vieja), mini_v=0)
+            _bitacora(cid, f"🧹 La marca era «{vieja}»: queda «{nueva}» (la miniatura se rehace)")
+            if c.get("url") and _sin_publicar(c) and not DEMO and "demo-" not in c["url"]:
+                try:
+                    from . import youtube
+                    titulo = (_canal().get("plantilla") or "¿Quién MATÓ a [Marca]?").replace("[Marca]", nueva)[:100]
+                    youtube.editar_video(c["url"], titulo=titulo, canal=_canal().get("canal_youtube"))
+                    _bitacora(cid, f"✏️ Título corregido en YouTube: {titulo}")
+                except Exception as exc:  # noqa: BLE001
+                    _bitacora(cid, f"⚠️ No pude corregir el título en YouTube (cámbialo a mano): {str(exc)[:160]}")
+        with fb._candado:
+            lista = fb.temas()
+            for x in lista:
+                if x.get("estado") in ("pendiente", "propuesto", "produciendo") and fb._marca_limpia(x["marca"]) not in ("", x["marca"]):
+                    x["marca"] = fb._marca_limpia(x["marca"])  # el id se queda (así el caso lo sigue encontrando)
+            fb._guardar_temas(lista)
+    except Exception as exc:  # noqa: BLE001
+        print(f"  · quién mató: no pude limpiar las marcas: {exc}", flush=True)
 
 
 def _marcas_hechas() -> set[str]:
@@ -553,6 +591,10 @@ def _mejor_foto(fotos: list, marca: str, solo_marca: bool = False) -> tuple | No
 def _foto_heroe(cid: str, marca: str) -> tuple | None:
     """La foto que mejor dice qué marca es (ruta, datos): fachada, tienda, logo o letrero con su nombre; si no, la más grande."""
     fotos = [(carpeta(cid) / f["archivo"], f) for f in _leer(carpeta(cid) / "material.json", {}).get("fotos") or []]
+    no_es = caso(cid).get("marca_descartada")  # 🧹 #026: nada de fotos de Aeroméxico en la miniatura de Aero California
+    if no_es:
+        fotos = [(p, f) for p, f in fotos if _tiene_marca(f"{f.get('describe', '')} {f.get('titulo', '')}", marca)
+                 or not _tiene_marca(f"{f.get('describe', '')} {f.get('titulo', '')} {f.get('archivo', '')}", no_es)]
     return _mejor_foto(fotos, marca)
 
 
@@ -643,7 +685,8 @@ def dibujar_miniatura(marca: str, foto: Path | None, gancho: str, numero, destin
 def _gancho_de(g: dict, marca: str) -> str:
     """Los renglones de miniatura_a (sin el de la marca) juntos, para que la frase se entienda completa."""
     marca = re.sub(r"\s*\(.*?\)", "", marca).strip().upper()
-    return " ".join(x.strip() for x in g.get("miniatura_a") or [] if x and x.strip() and x.strip().upper() != marca)
+    return " ".join(x.strip() for x in g.get("miniatura_a") or [] if x and x.strip() and x.strip().upper() != marca
+                    and fb._marca_limpia(x).upper() != marca)  # 🧹 tampoco el renglón «AEROMÉXICO? NO: AERO CALIFORNIA»
 
 
 def paso_miniatura(cid: str, c: dict) -> None:
@@ -1039,6 +1082,7 @@ def iniciar() -> None:
     def ciclo():
         time.sleep(15)
         _migrar_viejos()
+        _limpiar_marcas()
         while True:
             try:  # 🖼️ las miniaturas que no se subieron (se revisan cada vuelta; reintenta c/6 h las que fallan)
                 poner_miniaturas_faltantes()
