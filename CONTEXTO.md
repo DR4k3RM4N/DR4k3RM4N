@@ -351,6 +351,14 @@ Claude real: se ve muy parecido a sus referencias. Gemini queda como opción (`M
   cerebro (tarea "director" = Opus, plan) da informe + `ordenes` de una lista segura (`ORDENES`: continuar_todo,
   reinicio_forzoso, reintentar/saltar(>6 h)/prender quienmato, piloto_on, pedir_ideas) que `ejecutar()` hace y anota en
   `ordenes`; avisa al jefe. Página: interruptor 🟢 y bitácora de órdenes.
+- **⏸️ Pausa de producción (29 nov)**: las reglas deshacían la pausa de Miguel (piloto_on, continuar_todo re-prendía
+  Quién mató, reintento c/h del tope diario de YouTube). `director.json`: `pausa` (general) y `pausadas` (categorías;
+  migración: si faltaba la clave → pausa=True, pausadas=["apps"]). `permitido()` da False con pausa o categoría pausada
+  (solo frena arranques; lo aprobado se publica). `reglas()` con pausa no hace nada; sin pausa ignora errores/ideas de
+  pausadas, no reintenta Quién mató si está apagado, y con «exceeded the number of videos» espera 24 h.
+  `edicion_continuar/reinicio` no llaman `quienmato.continuar()` con pausa o «expedientes» pausado; continuar salta
+  proyectos de pausadas. `_ciclo_deseos` no prueba apps con pausa o «apps» pausado. Órdenes `pausar_produccion` /
+  `reanudar_produccion` (canal vacío = general). El informe no ejecuta órdenes de `ARRANQUE` con pausa.
 - **🎯 Director que revisa, instruye y aprende (28 nov)**: Quién mató tiene paso 7 «Revisión del director»
   (`quienmato.paso_revision` → `director.revisar_video`): técnico gratis (duración ≥ 95 % de la voz, audio, tamaño;
   si falla se rehace el video 1 vez) + contenido con Sonnet (tarea "director_revision", plan) → nota/aciertos/problemas

@@ -1137,6 +1137,10 @@ class Oficina:
                     if pendientes:
                         self._arrancar_mejor(pendientes)
                 # 🔁 la cadena de anuncios: no espera a que se acaben las ideas, solo a que el cel esté libre
+                from agentes import director
+                ed = director.estado()
+                if ed["pausa"] or "apps" in ed["pausadas"]:
+                    continue  # ⏸️ producción o Apps en pausa: no se prueban apps nuevas en el cel
                 tope = self.deseos_por_dia()
                 if not tope or self._cel_ocupado() or self.en_produccion() >= self.a_la_vez() + 2:
                     continue
@@ -1816,15 +1820,21 @@ class Oficina:
     def edicion_continuar(self) -> dict:
         """▶ Continuar: Expedientes reintenta sus casos con problema (desde el paso donde iban; si la compu ya tiene el
         video hecho, solo lo sube) y los videos del edificio que fallaron se retoman donde se quedaron."""
-        from agentes import expedientes_fabrica as fb
+        from agentes import director, expedientes_fabrica as fb
         hechos = []
-        try:
-            from agentes import quienmato
-            quienmato.continuar()
-            hechos.append("¿Quién MATÓ a…?: sigo desde el paso que iba")
-        except Exception as exc:  # noqa: BLE001
-            hechos.append(f"Expedientes falló: {str(exc)[:120]}")
+        e = director.estado()
+        if e["pausa"] or "expedientes" in e["pausadas"]:  # ⏸️ pausado: no se re-prende ¿Quién MATÓ a…?
+            hechos.append("¿Quién MATÓ a…?: en pausa, no lo toco")
+        else:
+            try:
+                from agentes import quienmato
+                quienmato.continuar()
+                hechos.append("¿Quién MATÓ a…?: sigo desde el paso que iba")
+            except Exception as exc:  # noqa: BLE001
+                hechos.append(f"Expedientes falló: {str(exc)[:120]}")
         for p in list(self.proyectos.values()):
+            if p["estado"] == "error" and director.categoria_canal(p.get("canal")) in e["pausadas"]:
+                continue  # ⏸️ categoría en pausa (p. ej. Apps): no se retoma
             if p["estado"] == "error" and "error" not in self.accion_proyecto(p["id"], "reintentar"):
                 hechos.append(f"Edificio: retomo «{p['titulo']}»")
         return {"ok": True, "hechos": hechos}
@@ -1839,12 +1849,17 @@ class Oficina:
             hechos += [f"Sala: solté «{x}»" for x in r.get("cancelados") or []]
         except (requests.RequestException, ValueError) as exc:
             hechos.append(f"La sala no contestó ({exc})")
-        try:
-            from agentes import quienmato
-            quienmato.continuar()
-            hechos.append("¿Quién MATÓ a…?: retomo el caso desde el paso que iba")
-        except Exception as exc:  # noqa: BLE001
-            hechos.append(f"Expedientes falló: {str(exc)[:120]}")
+        from agentes import director
+        e = director.estado()
+        if e["pausa"] or "expedientes" in e["pausadas"]:  # ⏸️ pausado: no se re-prende ¿Quién MATÓ a…?
+            hechos.append("¿Quién MATÓ a…?: en pausa, no lo toco")
+        else:
+            try:
+                from agentes import quienmato
+                quienmato.continuar()
+                hechos.append("¿Quién MATÓ a…?: retomo el caso desde el paso que iba")
+            except Exception as exc:  # noqa: BLE001
+                hechos.append(f"Expedientes falló: {str(exc)[:120]}")
         for p in list(self.proyectos.values()):
             if p["estado"] == "error":
                 if "error" not in self.accion_proyecto(p["id"], "reintentar"):

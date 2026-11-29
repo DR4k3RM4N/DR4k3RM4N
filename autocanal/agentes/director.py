@@ -31,6 +31,7 @@ def estado() -> dict:
         e = json.loads(ARCHIVO.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         e = {}
+    existia = bool(e)
     orden = [c for c in e.get("orden") or [] if c in CATEGORIAS]
     e["orden"] = orden + [c for c in ORDEN_BASE if c not in orden]
     e.setdefault("enfoque", None)
@@ -45,6 +46,11 @@ def estado() -> dict:
     e.setdefault("fallas", [])       # 🛠️ errores del programa diagnosticados, para pasárselos a Claude Code
     e.setdefault("con_quien", "director")  # 📱 tus mensajes de WhatsApp/Telegram van al director (o a «paola»)
     e.setdefault("ordenes", [])      # bitácora de lo que ordenó y ejecutó
+    if existia and "pausa" not in e:  # ⏸️ migración (una vez): el 2026-11-29 Miguel pidió parar todo y pausó Apps
+        e["pausa"], e["pausadas"] = True, ["apps"]
+        _guardar(e)
+    e.setdefault("pausa", False)     # ⏸️ pausa general: no se arranca trabajo nuevo (lo aprobado sí se publica)
+    e["pausadas"] = [c for c in e.get("pausadas") or [] if c in CATEGORIAS]  # ⏸️ categorías en pausa (p. ej. «apps»)
     return e
 
 
@@ -67,6 +73,10 @@ def ajustar(d: dict) -> dict:
         e["notas"] = (e["notas"] + [{"t": time.time(), "texto": str(d["nota"])[:400]}])[-30:]
     if "autonomo" in d:
         e["autonomo"] = bool(d["autonomo"])
+    if "pausa" in d:
+        e["pausa"] = bool(d["pausa"])
+    if isinstance(d.get("pausadas"), list):
+        e["pausadas"] = [c for c in CATEGORIAS if c in d["pausadas"]]
     if d.get("con_quien") in ("director", "paola"):
         e["con_quien"] = d["con_quien"]
     if d.get("quitar_falla") is not None:
@@ -90,8 +100,12 @@ def categoria_canal(canal: str | None) -> str:
 
 
 def permitido(categoria: str) -> bool:
-    """¿Esta categoría puede arrancar cosas nuevas ahorita? (con enfoque, solo la enfocada)."""
-    enfoque = estado().get("enfoque")
+    """¿Esta categoría puede arrancar cosas nuevas ahorita? (con enfoque, solo la enfocada; con pausa, ninguna).
+    Solo frena el ARRANQUE de trabajo nuevo: lo ya aprobado se sigue publicando."""
+    e = estado()
+    if e["pausa"] or categoria in e["pausadas"]:
+        return False
+    enfoque = e.get("enfoque")
     return not enfoque or enfoque == categoria
 
 
@@ -179,8 +193,13 @@ ORDENES = {
                      "texto: cuántos, máx. 5). Solo funciona por Telegram",
     "apagar_quienmato": "⏸️ Pausar ¿Quién MATÓ a…? (solo si Miguel lo pide)",
     "proponer_temas_quienmato": "🧾 Proponer temas nuevos para ¿Quién MATÓ a…? (cuando quedan pocos)",
+    "pausar_produccion": "⏸️ Pausar la producción (canal vacío = TODO; canal = solo esa categoría: fraudes, expedientes, "
+                         "apps, personal, tiktok, tampico). No se arranca nada nuevo; lo aprobado sí se publica (solo si Miguel lo pide)",
+    "reanudar_produccion": "▶ Quitar la pausa (canal vacío = la pausa general; canal = solo esa categoría) (solo si Miguel lo pide)",
     "leccion": "📚 Dejar una lección a un equipo del edificio (canal: id o vacío; texto: «agente: la lección»; agentes: productora, investigador, guionista, locutor, disenadora, editor, redactora, community, todos)",
 }
+ARRANQUE = {"continuar_todo", "reinicio_forzoso", "reintentar_quienmato", "prender_quienmato", "piloto_on", "pedir_ideas",
+            "proponer_temas_quienmato", "reanudar_produccion"}  # ⏸️ lo que el informe automático no hace con pausa
 TOPE_DIA = int(config.env("DIRECTOR_LLAMADAS_DIA", "12") or 12)      # informes y órdenes con Opus al día (tu plan)
 TOPE_REVISIONES = int(config.env("DIRECTOR_REVISIONES_DIA", "20") or 20)  # videos que revisa con Sonnet al día
 
@@ -337,6 +356,17 @@ def ejecutar(oficina, orden: str, motivo: str = "", canal: str = "", texto: str 
             from . import expedientes_fabrica as fb
             r = fb.proponer_temas()
             hecho = f"propuse {r.get('nuevos', 0)} tema(s) nuevos para ¿Quién MATÓ a…?"
+        elif orden in ("pausar_produccion", "reanudar_produccion"):
+            pausar = orden == "pausar_produccion"
+            if not canal:
+                ajustar({"pausa": pausar})
+                hecho = "pausé toda la producción (lo aprobado sí se publica)" if pausar else "quité la pausa general"
+            elif canal in CATEGORIAS:
+                pausadas = [c for c in estado()["pausadas"] if c != canal] + ([canal] if pausar else [])
+                ajustar({"pausadas": pausadas})
+                hecho = f"{'pausé' if pausar else 'reanudé'} {CATEGORIAS[canal]}"
+            else:
+                return f"no conozco la categoría «{canal}»"
         elif orden == "leccion":
             from . import lecciones
             agente, _, leccion = texto.partition(":")
@@ -397,7 +427,8 @@ def informe(oficina, forzar: bool = False) -> dict:
         return ultimo
     p = pendientes(oficina)
     orden = [f"{i + 1}. {CATEGORIAS[c]}" for i, c in enumerate(e["orden"])]
-    texto = (f"PRIORIDADES DEL JEFE:\n" + "\n".join(orden) + f"\nENFOQUE: {CATEGORIAS.get(e['enfoque'], 'ninguno (todas)')}\n\n"
+    texto = (f"PRIORIDADES DEL JEFE:\n" + "\n".join(orden) + f"\nENFOQUE: {CATEGORIAS.get(e['enfoque'], 'ninguno (todas)')}\n"
+             f"PAUSA GENERAL: {'SÍ' if e['pausa'] else 'no'} · PAUSADAS: {', '.join(CATEGORIAS[c] for c in e['pausadas']) or 'ninguna'}\n\n"
              f"PENDIENTES (por categoría):\n{json.dumps(p, ensure_ascii=False)[:6000]}\n\n"
              "NOTAS Y CORRECCIONES DEL JEFE (aprende de ellas):\n" + ("\n".join(f"- {n['texto']}" for n in e["notas"][-15:]) or "(ninguna)")
              + "\n\nINFORMES ANTERIORES (no repitas lo mismo si ya se resolvió):\n"
@@ -420,6 +451,10 @@ def informe(oficina, forzar: bool = False) -> dict:
             "adelanten trabajo siguiendo SUS prioridades (algo con error o quieto → continuar_todo; la sala trabada → "
             "reinicio_forzoso; un canal prioritario sin ideas ni videos en marcha → pedir_ideas con su canal). No repitas una "
             "orden que ya se dio hace menos de 1 h si no cambió nada (mira ÓRDENES RECIENTES). Si todo fluye, «ordenes» vacío.\n"
+            "⏸️ PAUSA: si PAUSA GENERAL es SÍ, Miguel pidió parar la producción: NO des órdenes que arranquen o retomen "
+            "trabajo (continuar_todo, reinicio_forzoso, reintentar_quienmato, prender_quienmato, piloto_on, pedir_ideas, "
+            "proponer_temas_quienmato, ni «paola» para aprobar o arrancar). Con categorías PAUSADAS, ninguna de esas órdenes "
+            "para esas categorías. Solo Miguel quita la pausa (reanudar_produccion, únicamente si él lo pide).\n"
             "ÓRDENES DISPONIBLES:\n" + "\n".join(f"- {k}: {v}" for k, v in ORDENES.items()) + "\n"
             "GUÍAS: tú escribes las instrucciones que recibe el guionista antes de cada video (mejores que las de un "
             "productor experto). Reescribe en «guias» SOLO las que deban cambiar según las REVISIONES de los últimos videos "
@@ -441,6 +476,8 @@ def informe(oficina, forzar: bool = False) -> dict:
     hechas = []
     if e.get("autonomo", True):  # 🟢 luz verde: el director ejecuta lo que ordenó
         for o in (r.get("ordenes") or [])[:4]:
+            if e["pausa"] and o["orden"] in ARRANQUE:
+                continue  # ⏸️ con la pausa de Miguel, el informe no arranca ni retoma trabajo
             hechas.append(f"{ORDENES[o['orden']].split(':')[0]} → {ejecutar(oficina, o['orden'], o.get('motivo', ''), o.get('canal', ''), o.get('texto', ''))}")
     if hechas and hasattr(oficina, "avisar_jefe"):
         oficina.avisar_jefe("🎯 Director: " + " · ".join(hechas)[:600])
@@ -456,13 +493,18 @@ def reglas(oficina) -> list[str]:
         return []
     hechas = []
 
-    def reciente(clave: str) -> bool:
-        return any(clave in o["texto"] and time.time() - o["t"] < 3600 for o in e["ordenes"])
-    cid = quienmato._caso_actual()  # ¿Quién MATÓ a…?: un paso agotó sus 3 intentos → otra ronda (máx. 1 por hora)
+    def reciente(clave: str, horas: float = 1) -> bool:
+        return any(clave in o["texto"] and time.time() - o["t"] < horas * 3600 for o in e["ordenes"])
+    if e["pausa"]:  # ⏸️ Miguel pidió parar: nada de prender, retomar, reintentar ni pedir trabajo nuevo
+        return []
+    # ¿Quién MATÓ a…?: un paso agotó sus 3 intentos → otra ronda (máx. 1 por hora; solo si la oficina está prendida)
+    cid = quienmato._caso_actual() if quienmato.estado().get("activa") and "expedientes" not in e["pausadas"] else None
     if cid:
         c = quienmato.caso(cid)
-        if any(p.get("estado") == "error" and (p.get("intentos") or 0) >= 3 for p in (c.get("pasos") or {}).values()) \
-                and not reciente("Reintentar el paso"):
+        fallas = [p for p in (c.get("pasos") or {}).values() if p.get("estado") == "error" and (p.get("intentos") or 0) >= 3]
+        # 📛 tope diario de subidas de YouTube: reintentar antes de 24 h no sirve
+        horas = 24 if any("exceeded the number of videos" in str(p.get("error") or "") for p in fallas) else 1
+        if fallas and not reciente("Reintentar el paso", horas):
             hechas.append(ejecutar(oficina, "reintentar_quienmato", "un paso agotó sus 3 intentos", quien="reglas"))
     # 📦 siempre contenido: ¿Quién MATÓ a…? con pocos temas en fila → proponer más (máx. 1 vez cada 12 h)
     try:
@@ -481,10 +523,12 @@ def reglas(oficina) -> list[str]:
             continue
         if not any(f"Pedir ideas" in o["texto"] and cat in o["texto"] and time.time() - o["t"] < 6 * 3600 for o in e["ordenes"]):
             hechas.append(ejecutar(oficina, "pedir_ideas", f"{CATEGORIAS[cat]} sin ideas ni videos en marcha ({cat})", canal=cat, quien="reglas"))
-    if ideas and not oficina.piloto and not any("piloto" in o["texto"] and time.time() - o["t"] < 24 * 3600 for o in e["ordenes"]):
+    ideas_ok = [i for i in ideas if categoria_canal(i.get("canal")) not in e["pausadas"]]  # ⏸️ las pausadas no cuentan
+    if ideas_ok and not oficina.piloto and not any("piloto" in o["texto"] and time.time() - o["t"] < 24 * 3600 for o in e["ordenes"]):
         hechas.append(ejecutar(oficina, "piloto_on", "hay ideas esperando y el piloto estaba apagado", quien="reglas"))
-    with oficina.lock:  # edificio: videos con error → continuar (máx. 1 por hora)
+    with oficina.lock:  # edificio: videos con error → continuar (máx. 1 por hora; las categorías pausadas no)
         errores = [p for p in oficina.proyectos.values() if p["estado"] == "error"]
+    errores = [p for p in errores if categoria_canal(p.get("canal")) not in e["pausadas"]]
     if errores and not reciente("Continuar"):
         hechas.append(ejecutar(oficina, "continuar_todo", f"{len(errores)} video(s) del edificio con error", quien="reglas"))
     return hechas

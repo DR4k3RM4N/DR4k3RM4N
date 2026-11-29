@@ -46,7 +46,9 @@ def _foto(oficina) -> str:
     e = director.estado()
     partes = [f"HORA DEL SERVIDOR: {time.strftime('%Y-%m-%d %H:%M')}",
               "PRIORIDADES: " + " → ".join(director.CATEGORIAS[c] for c in e["orden"])
-              + f" · ENFOQUE: {director.CATEGORIAS.get(e['enfoque'], 'ninguno')} · luz verde: {'sí' if e['autonomo'] else 'no'}"]
+              + f" · ENFOQUE: {director.CATEGORIAS.get(e['enfoque'], 'ninguno')} · luz verde: {'sí' if e['autonomo'] else 'no'}"
+              + f" · PAUSA: {'sí' if e['pausa'] else 'no'} · pausadas: "
+              + (", ".join(director.CATEGORIAS[c] for c in e["pausadas"]) or "ninguna")]
     try:
         partes.append("PENDIENTES POR OFICINA:\n" + json.dumps(director.pendientes(oficina), ensure_ascii=False)[:5000])
     except Exception as exc:  # noqa: BLE001
