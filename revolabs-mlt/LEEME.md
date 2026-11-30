@@ -1,6 +1,10 @@
 # RevoLabs MLT · Monitor de Lives de TikTok
 
-Versión **0.5.8** · © 2026 Revo Labs · Uso interno.
+Versión **0.5.9** · © 2026 Revo Labs · Uso interno.
+
+## Novedades de la v0.5.9
+
+- **🎧 Asistente: corrección en pantallas de laptop.** La lista de preguntas quedaba apretada en un hueco de 1 o 2 renglones y no se podía bajar para ver las demás. Ahora las preguntas van arriba, se ven completas, y el panel entero se desplaza con la rueda del mouse. La transcripción, la configuración y la ayuda quedan más abajo.
 
 ## Novedades de la v0.5.8
 
@@ -92,9 +96,9 @@ Tu lista de lives, tus notas y tu sesión de las versiones anteriores se conserv
 
 ## Instalar
 
-- **Windows:** extrae `RevoLabs-MLT-0.5.8-Windows.zip` y abre `RevoLabs-MLT-0.5.8.exe`. Si sale "Windows protegió su PC", pulsa "Más información" y luego "Ejecutar de todas formas".
-- **Mac Apple Silicon (M1–M4):** `RevoLabs-MLT-0.5.8-Mac-AppleSilicon.zip`.
-- **Mac Intel:** `RevoLabs-MLT-0.5.8-Mac-Intel.zip`.
+- **Windows:** extrae `RevoLabs-MLT-0.5.9-Windows.zip` y abre `RevoLabs-MLT-0.5.9.exe`. Si sale "Windows protegió su PC", pulsa "Más información" y luego "Ejecutar de todas formas".
+- **Mac Apple Silicon (M1–M4):** `RevoLabs-MLT-0.5.9-Mac-AppleSilicon.zip`.
+- **Mac Intel:** `RevoLabs-MLT-0.5.9-Mac-Intel.zip`.
   La primera vez ve a Ajustes del Sistema → Privacidad y seguridad → "Abrir de todas formas".
 
 ## Para desarrolladores

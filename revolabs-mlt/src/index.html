@@ -109,7 +109,21 @@
       <div class="assistant-level" title="Volumen que llega. La rayita marca desde dónde cuenta como sonido.">
         <i id="assistantLevel"></i><b id="assistantThreshold"></b>
       </div>
-      <p class="assistant-help">Escucha lo que suena en la computadora: activa el audio (🔊) del live que quieres seguir. La lista cambia según lo que se habla. Clic en una pregunta para copiarla y pégala tú en el chat; la app no escribe nada en TikTok.</p>
+      <p id="assistantMeta" class="assistant-meta">—</p>
+      <section class="assistant-sec assistant-q-sec">
+        <h4><span>Preguntas para el chat <small id="assistantUpdated"></small></span>
+          <button id="assistantRefresh" title="Pedir una lista nueva ahora">↻ Actualizar</button></h4>
+        <p id="assistantQEmpty" class="assistant-empty">Pulsa <b>Iniciar escucha</b> o <b>↻ Actualizar</b> para ver preguntas.</p>
+        <ol id="assistantQuestions" class="assistant-qs"></ol>
+        <details id="assistantUsedBox" class="assistant-used" hidden>
+          <summary>Ya usadas (<span id="assistantUsedCount">0</span>)</summary>
+          <ul id="assistantUsed"></ul>
+        </details>
+      </section>
+      <section class="assistant-sec assistant-transcript-sec">
+        <h4>Transcripción reciente</h4>
+        <div id="assistantTranscript" class="assistant-transcript"></div>
+      </section>
       <details id="assistantConfig" class="assistant-config">
         <summary>⚙️ Configuración</summary>
         <label>Clave de Groq <small>(escucha el audio y arma las preguntas · console.groq.com)</small>
@@ -128,21 +142,7 @@
         </div>
         <button id="assistantSave" class="primary">Guardar</button>
       </details>
-      <p id="assistantMeta" class="assistant-meta">—</p>
-      <section class="assistant-sec assistant-q-sec">
-        <h4><span>Preguntas para el chat <small id="assistantUpdated"></small></span>
-          <button id="assistantRefresh" title="Pedir una lista nueva ahora">↻ Actualizar</button></h4>
-        <p id="assistantQEmpty" class="assistant-empty">Pulsa <b>Iniciar escucha</b> o <b>↻ Actualizar</b> para ver preguntas.</p>
-        <ol id="assistantQuestions" class="assistant-qs"></ol>
-        <details id="assistantUsedBox" class="assistant-used" hidden>
-          <summary>Ya usadas (<span id="assistantUsedCount">0</span>)</summary>
-          <ul id="assistantUsed"></ul>
-        </details>
-      </section>
-      <section class="assistant-sec assistant-transcript-sec">
-        <h4>Transcripción reciente</h4>
-        <div id="assistantTranscript" class="assistant-transcript"></div>
-      </section>
+      <p class="assistant-help">Activa el audio (🔊) del live que quieres seguir. Clic en una pregunta para copiarla y pégala tú en el chat del live: la app no escribe nada en TikTok.</p>
     </aside>
 
     <div id="empty" class="empty">

@@ -1,6 +1,6 @@
 # RevoLabs MLT: contexto del proyecto
 
-Este documento resume el código de **RevoLabs MLT** (Monitor de Lives de TikTok, versión 0.5.8) para que cualquier persona o IA pueda seguir trabajando en él.
+Este documento resume el código de **RevoLabs MLT** (Monitor de Lives de TikTok, versión 0.5.9) para que cualquier persona o IA pueda seguir trabajando en él.
 
 ## Qué es
 
@@ -52,6 +52,7 @@ Es una app de escritorio para Windows y Mac, hecha con **Electron 33**, que mues
 - **Volumen:** cada 100 ms (`setInterval`, para que siga con la app minimizada) se mide el RMS. Por debajo de `RMS_SILENCE` cuenta como silencio.
 - **Transcripción:** cada 30 s se cierra un `MediaRecorder` y se abre otro, para que cada pedazo sea un archivo webm completo (con uno solo y `start(timeslice)`, solo el primer pedazo trae cabecera). Los pedazos sin sonido no se mandan. Groq `POST /openai/v1/audio/transcriptions` con `whisper-large-v3-turbo` (si Groq lo retira, `whisper-large-v3`), `language=es`.
 - **Modelo de texto:** `pickChatModel` lee `GET /openai/v1/models` (modelos activos) una vez por sesión y usa el primero de `GROQ_CHAT` (`openai/gpt-oss-120b`, `openai/gpt-oss-20b`) que la cuenta tenga; si no hay ninguno, cualquier modelo de texto activo. Si Groq responde que el modelo no existe o la cuenta no tiene acceso, lo marca como retirado y prueba con el siguiente. Se puede fijar uno sin recompilar con `groqChatModel` en el archivo de configuración. Los Llama 3.x quedaron solo para Enterprise desde el 16/08/2026.
+- **Diseño del panel:** las secciones tienen su alto natural (`.assistant-panel > * { flex: none }`) y el panel completo se desplaza; solo la transcripción tiene alto máximo con su propio scroll. No repartir el alto con `flex` entre secciones: en laptops la lista de preguntas se quedaba en 1 o 2 renglones.
 - **Configuración:** `userData/asistente.json`. Las claves se cifran con `safeStorage`; la página solo recibe `••••` + los últimos 4 caracteres. Las llamadas a Groq se hacen en el proceso principal, así las claves nunca llegan a la página.
 
 ## Compilar

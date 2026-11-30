@@ -273,8 +273,11 @@ body.tv.reveal .tv-exit { display: inline-block; }
 .assistant-panel {
   width: 340px; flex: none; display: flex; flex-direction: column; gap: 8px; min-height: 0;
   padding: 10px; background: #161920; border-left: 1px solid #2a2e38; overflow-y: auto;
-  position: relative; z-index: 1;
+  overscroll-behavior: contain; position: relative; z-index: 1;
 }
+/* Cada parte ocupa su alto natural y el panel completo se desplaza. Antes las secciones se
+   repartían el alto y en laptops la lista de preguntas quedaba en un hueco de 1 o 2 renglones. */
+.assistant-panel > * { flex: none; }
 .assistant-panel[hidden] { display: none; }
 /* El mensaje de "Sin lives todavía" se centra en la cuadrícula, no debajo de los paneles. */
 .assistant-panel:not([hidden]) ~ .empty { right: 340px; }
@@ -293,7 +296,7 @@ body.tv.reveal .tv-exit { display: inline-block; }
 }
 .assistant-level i.loud { background: #25f4ee; }
 .assistant-level b { position: absolute; top: 0; bottom: 0; width: 2px; background: #f3d34a; }
-.assistant-help { margin: 0; font-size: 12px; color: #a9adb9; }
+.assistant-help { margin: 0; font-size: 12px; color: #7c8294; }
 .assistant-config { border: 1px solid #2a2e38; border-radius: 8px; padding: 6px 10px; background: #1a1d24; }
 .assistant-config summary { cursor: pointer; color: #c9ccd6; padding: 2px 0; }
 .assistant-config label { display: flex; flex-direction: column; align-items: stretch; gap: 4px; margin: 8px 0; font-size: 12px; white-space: normal; }
@@ -309,18 +312,16 @@ body.tv.reveal .tv-exit { display: inline-block; }
 .assistant-config > button { margin: 2px 0 6px; }
 .assistant-meta { margin: 0; font-size: 11px; color: #7c8294; overflow-wrap: anywhere; }
 .assistant-meta.error { color: #ff8fa6; }
-.assistant-sec { display: flex; flex-direction: column; min-height: 0; }
+.assistant-sec { display: flex; flex-direction: column; }
 .assistant-sec h4 {
   margin: 0 0 6px; font-size: 12px; font-weight: 600; color: #a9adb9;
   display: flex; align-items: center; justify-content: space-between;
 }
 .assistant-sec h4 button { padding: 2px 8px; font-size: 12px; font-weight: 400; }
-.assistant-q-sec { flex: 2 1 220px; }
-.assistant-transcript-sec { flex: 1 1 110px; }
 .assistant-sec h4 small { font-weight: 400; color: #7c8294; margin-left: 4px; white-space: nowrap; }
 .assistant-sec h4 button:disabled { opacity: .5; cursor: default; }
 .assistant-transcript {
-  flex: 1; min-height: 70px; overflow-y: auto; padding: 8px; border-radius: 6px;
+  min-height: 60px; max-height: 160px; overflow-y: auto; padding: 8px; border-radius: 6px;
   background: #0f1115; border: 1px solid #2a2e38; font-size: 12px; color: #c9ccd6;
 }
 .assistant-transcript.is-empty::before { content: 'Aún no hay transcripción.'; color: #7c8294; }
@@ -328,7 +329,7 @@ body.tv.reveal .tv-exit { display: inline-block; }
 .assistant-transcript time, .assistant-used time { color: #7c8294; font-variant-numeric: tabular-nums; }
 .assistant-empty { margin: 0; font-size: 12px; color: #7c8294; }
 .assistant-empty[hidden] { display: none; }
-.assistant-qs { flex: 1; overflow-y: auto; list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.assistant-qs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .assistant-q { display: flex; align-items: stretch; gap: 4px; }
 .assistant-q-text {
   flex: 1; min-width: 0; text-align: left; white-space: normal; font-size: 14px; line-height: 1.35;
