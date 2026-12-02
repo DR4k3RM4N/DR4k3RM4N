@@ -185,6 +185,8 @@ ORDENES = {
     "enfocar": "🎯 Enfocar todo en una categoría (canal: fraudes, expedientes, apps, personal, tiktok, tampico; vacío = quitar enfoque)",
     "prioridades": "🔢 Cambiar el orden de prioridades (texto: las categorías separadas por coma, de la más a la menos importante)",
     "rehacer_video_quienmato": "🎬 Volver a editar el video del caso actual de ¿Quién MATÓ a…?",
+    "reeditar_quienmato": "🔁 Rehacer con el estilo nuevo los videos de ¿Quién MATÓ a…? que todavía no se publican "
+                          "(misma fecha, se borra el viejo; no gasta plan). Solo si Miguel lo pide",
     "miniaturas_quienmato": "🖼️ Poner en YouTube las miniaturas que falten de ¿Quién MATÓ a…? (y reintentar las que fallaron)",
     "programar": "🛠️ Arreglar tú mismo un error del PROGRAMA (texto: el diagnóstico técnico completo: archivo, función, "
                  "causa y arreglo). Lo programas en una copia, se prueba solo y se sube; se instala en 1-2 min",
@@ -323,6 +325,9 @@ def ejecutar(oficina, orden: str, motivo: str = "", canal: str = "", texto: str 
         elif orden == "rehacer_video_quienmato":
             quienmato.accion({"accion": "rehacer_video"})
             hecho = "mandé a volver a editar el video del caso actual"
+        elif orden == "reeditar_quienmato":
+            r = quienmato.accion({"accion": "reeditar_no_publicados"})
+            hecho = r.get("error") or f"mandé a reeditar: {', '.join(r.get('reeditar') or [])}"
         elif orden == "miniaturas_quienmato":
             r = quienmato.poner_miniaturas_faltantes(forzar=True)
             hecho = (f"puse {len(r['puestas'])} miniatura(s)" + (f": {', '.join(r['puestas'])[:200]}" if r["puestas"] else "")

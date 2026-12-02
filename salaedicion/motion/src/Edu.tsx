@@ -116,8 +116,8 @@ const FondoEscena: React.FC<{ fondo?: Fondo; dur: number; acento: string }> = ({
   if (fo.tipo === "estudio") {  // 🕵️ gris claro con franjas de luz en diagonal que se mueven despacio
     return (
       <AbsoluteFill style={{ background: "linear-gradient(160deg, #f2f2f4 0%, #d6d6db 55%, #b9b9c1 100%)", overflow: "hidden" }}>
-        <AbsoluteFill style={{ transform: `translateX(${-160 + 26 * (f / fps)}px) rotate(-20deg) scale(1.7)`,
-          background: "repeating-linear-gradient(90deg, rgba(255,255,255,0) 0px, rgba(255,255,255,.55) 70px, rgba(255,255,255,0) 150px," +
+        <AbsoluteFill style={{ backgroundPosition: `${Math.round(-160 + 26 * (f / fps))}px 0`,  // se mueve el dibujo, no la capa (más ligero de pintar)
+          backgroundImage: "repeating-linear-gradient(70deg, rgba(255,255,255,0) 0px, rgba(255,255,255,.55) 70px, rgba(255,255,255,0) 150px," +
             " rgba(0,0,0,0) 260px, rgba(0,0,0,.06) 300px, rgba(0,0,0,0) 340px, rgba(255,255,255,0) 420px)" }} />
         <AbsoluteFill style={{ boxShadow: "inset 0 0 260px rgba(0,0,0,.30)" }} />
         {capaOscura}

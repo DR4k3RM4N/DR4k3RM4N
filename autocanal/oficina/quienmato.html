@@ -77,6 +77,7 @@
     <section class="tarjeta"><h3>Lo que necesita la oficina</h3><div class="chips" id="necesita"></div>
       <p class="pista">Investigación y guion usan tu plan de Claude; la voz es Azure en el servidor; el video lo hacen tus compus (o el servidor si no hay).</p></section>
     <section class="tarjeta"><h3>Siguen</h3><ul class="lista" id="temas"></ul></section>
+    <section class="tarjeta" id="reedicion" hidden><h3>🔁 Estilo nuevo</h3><div id="reed"></div></section>
     <section class="tarjeta"><h3>Casos cerrados</h3><ul class="lista" id="hechos"></ul></section>
   </div>
   <p class="aviso" id="aviso" hidden></p>
@@ -130,10 +131,17 @@
       + n(d.canal, "Canal de YouTube ligado", "Falta elegir el canal de YouTube") + n(d.compus > 0, `${d.compus} compu(s) con el kit de animación`, "Sin compu con kit: el video lo hace el servidor");
     $("#temas").innerHTML = d.temas.length ? d.temas.map((t) => `<li><span><b>${esc(t.marca)}</b>${t.gancho ? ` · ${esc(t.gancho)}` : ""}</span></li>`).join("")
       : `<li><span class="pista">Sin temas en fila: el equipo propondrá más.</span></li>`;
+    const re = d.reeditables || [], ya = d.reeditando || [];
+    $("#reedicion").hidden = !re.length && !ya.length;
+    $("#reed").innerHTML = (ya.length ? `<p class="pista">Reeditando: <b>${esc(ya.join(", "))}</b>. Se suben con la misma fecha y se borra el video viejo.</p>` : "")
+      + (re.length ? `<p class="pista">${re.length} video(s) todavía sin publicar se pueden rehacer con el estilo nuevo (fotos de Google). Guion, voz y miniatura se quedan igual: no gasta tu plan.</p>
+        <button type="button" class="am" data-a="reeditar_no_publicados">🔁 Reeditar los no publicados (${re.length})</button>` : "");
+    const puede = new Set(re.map((x) => x.id));
     const hechos = d.casos.filter((x) => x.hecho);
     $("#hechos").innerHTML = hechos.length ? hechos.map((x) => `<li><span><b>#${esc(x.numero)} ${esc(x.marca)}</b>${x.programado ? ` · sale el ${esc(x.programado)}` : ""}</span>
       <span class="fila">${x.url ? `<a class="btn" href="${esc(x.url)}" target="_blank" rel="noopener">▶ YouTube</a>` : ""}
-      ${x.miniatura ? `<a class="btn" href="/quienmato-archivo/${encodeURIComponent(x.id)}/miniatura.jpg" target="_blank" rel="noopener">🖼️</a>` : ""}</span></li>`).join("")
+      ${x.miniatura ? `<a class="btn" href="/quienmato-archivo/${encodeURIComponent(x.id)}/miniatura.jpg" target="_blank" rel="noopener">🖼️</a>` : ""}
+      ${puede.has(x.id) ? `<button type="button" data-a="reeditar" data-caso="${esc(x.id)}" title="Rehacer con el estilo nuevo">🔁</button>` : ""}</span></li>`).join("")
       : `<li><span class="pista">Todavía ninguno: el primero sale en cuanto termine el caso de arriba.</span></li>`;
   }
   async function cargar() {
@@ -146,8 +154,9 @@
     const a = b.id === "prender" ? (d.activa ? "pausar" : "prender") : b.dataset.a;
     if (!a) return;
     if (a === "saltar" && !confirm("¿Saltar este caso? Se queda guardado lo que lleva, pero la oficina sigue con el siguiente tema.")) return;
+    if (a.startsWith("reeditar") && !confirm("¿Rehacer con el estilo nuevo? Se sube con la misma fecha y el video viejo se borra de YouTube (solo si todavía no sale).")) return;
     b.disabled = true;
-    try { await api({ accion: a, caso: d.actual }); } catch (err) { alert(err.message); }
+    try { await api({ accion: a, caso: b.dataset.caso || d.actual }); } catch (err) { alert(err.message); }
     b.disabled = false;
     cargar();
   });

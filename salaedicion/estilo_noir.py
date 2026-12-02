@@ -242,18 +242,20 @@ def armar(mesa: Path, m: dict, borrador: dict) -> dict:
             # ¿cae el título del gancho en este tramo?
             if t_titulo is not None and t0 - 0.3 <= t_titulo < t1:
                 fin = min(dur, max(t_titulo + 3.2, t1))
+                # las cintas y el «¿QUIÉN MATÓ A» entran desde el inicio del tramo (sin fondo vacío); el nombre cae con la voz
+                t_marca = max(t_titulo + 0.45, entra + 0.6)
                 fondo(t0, fin, {"tipo": "marca", "texto": marca}, barrido)
                 capas.append({"tipo": "cinta", "texto": f"NO PASAR · EXPEDIENTE #{numero}" if numero else "NO PASAR", "y": 0.12, "angulo": -4,
-                              "tamano": 0.8, "desde": _r(t_titulo), "hasta": _r(fin)})
-                capas.append({"tipo": "cinta", "texto": "NO PASAR", "y": 0.9, "angulo": 3, "tamano": 0.8, "desde": _r(t_titulo + 0.2), "hasta": _r(fin)})
-                capas.append({"tipo": "titular", "texto": "¿QUIÉN MATÓ A", "y": 0.33, "tamano": 0.9, "desde": _r(t_titulo + 0.1), "hasta": _r(fin)})
+                              "tamano": 0.8, "desde": _r(entra), "hasta": _r(fin)})
+                capas.append({"tipo": "cinta", "texto": "NO PASAR", "y": 0.9, "angulo": 3, "tamano": 0.8, "desde": _r(entra + 0.15), "hasta": _r(fin)})
+                capas.append({"tipo": "titular", "texto": "¿QUIÉN MATÓ A", "y": 0.33, "tamano": 0.9, "desde": _r(entra + 0.3), "hasta": _r(fin)})
                 capas.append({"tipo": "cifra", "texto": f"{marca.upper()}?", "y": 0.56, "tamano": min(1.25, 9 / max(4, len(marca) + 1)),
-                              "desde": _r(t_titulo + 0.45), "hasta": _r(fin)})
+                              "desde": _r(t_marca), "hasta": _r(fin)})
                 if heroe:
                     capas.append({"tipo": "recorte", "archivo": heroe, "x": 0.9, "y": 0.74, "tamano": 0.3, "angulo": 5, "lado": "derecha",
-                                  "desde": _r(t_titulo + 0.8), "hasta": _r(fin)})
+                                  "desde": _r(t_marca + 0.35), "hasta": _r(fin)})
                 if golpe:
-                    sfx.append({"archivo": golpe, "desde": _r(t_titulo + 0.45), "volumen": 0.5})
+                    sfx.append({"archivo": golpe, "desde": _r(t_marca), "volumen": 0.5})
                 capas.append({"tipo": "camara", "desde": _r(t0), "hasta": _r(fin), "tamano": 0.04})
                 t_titulo = None
                 tipo_previo = "titulo"

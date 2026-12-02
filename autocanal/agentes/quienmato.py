@@ -366,6 +366,11 @@ def paso_material(cid: str, c: dict) -> None:
     _bitacora(cid, "Buscando fotos de la marca en Google (sin gastar Claude)")
     m = fb.buscar_material({"marca": c["marca"]}, g, carpeta(cid), con_stock=False)  # nada de bancos de stock
     fotos = [x for x in m.get("lista") or [] if not x.get("video") and (carpeta(cid) / x["archivo"]).exists()]
+    antes = _leer(carpeta(cid) / "material-v1.json", {}).get("fotos") or []
+    antes = [x for x in antes if (carpeta(cid) / x["archivo"]).exists()]
+    if len(fotos) < 3 and len(antes) > len(fotos):  # 🔁 reedición: si Google no dio nada, se quedan las de antes
+        _bitacora(cid, f"La búsqueda nueva dio {len(fotos)} fotos: uso las {len(antes)} de antes")
+        fotos = antes
     _escribir(carpeta(cid) / "material.json", {"fotos": fotos})
     _bitacora(cid, f"{len(fotos)} fotos listas" + ("" if fotos else " (el video usará fondos oscuros con texto)"))
 
@@ -738,7 +743,10 @@ def _creditos(cid: str) -> str:
 
 
 def paso_youtube(cid: str, c: dict) -> None:
+    rd = c.get("reeditar") or {}
     if c.get("url"):
+        if rd.get("borrar"):  # 🔁 quedó pendiente borrar la versión vieja
+            _borrar_viejo(cid)
         return
     from . import youtube
     g = _leer(carpeta(cid) / "guion.json", {})
@@ -749,8 +757,15 @@ def paso_youtube(cid: str, c: dict) -> None:
             + "\n\nEste video es de análisis y opinión; no está patrocinado ni afiliado a ninguna de las marcas mencionadas. "
               "Las cifras vienen de las fuentes citadas.")[:4900]
     e = estado()
-    libres = [f for f in fb._fechas_libres("quien_mato") if f"{f['fecha']} {f['hora']}" not in e["fechas"]]
-    fecha = libres[0] if libres else None
+    if rd:  # 🔁 reedición: la misma fecha que ya tenía (si todavía no llega)
+        t = _hora_programada(rd.get("programado"))
+        fecha = ({"fecha": rd["programado"][:10], "hora": rd["programado"][11:16]}
+                 if t and t - time.time() > 15 * 60 else None)
+        if rd.get("programado") and not fecha:
+            _bitacora(cid, "⚠️ Ya no da tiempo para su fecha: la versión nueva queda en PRIVADO sin fecha y la vieja no se toca")
+    else:
+        libres = [f for f in fb._fechas_libres("quien_mato") if f"{f['fecha']} {f['hora']}" not in e["fechas"]]
+        fecha = libres[0] if libres else None
     publicar_en = None
     if fecha:
         from zoneinfo import ZoneInfo
@@ -766,12 +781,89 @@ def paso_youtube(cid: str, c: dict) -> None:
                             sintetico=True, privacidad="private", publicar_en=publicar_en, canal=canal["canal_youtube"])
     with _candado:
         e = estado()
-        if fecha:
+        if fecha and not rd:
             e["fechas"].append(f"{fecha['fecha']} {fecha['hora']}")
         _guardar_estado(e)
-    _poner(cid, url=_url(vid), programado=f"{fecha['fecha']} {fecha['hora']}" if fecha else "", hecho=time.time())
+    _poner(cid, url=_url(vid), programado=f"{fecha['fecha']} {fecha['hora']}" if fecha else "", hecho=time.time(),
+           miniatura_puesta=None)
     _bitacora(cid, f"✔ Subido en PRIVADO" + (f", se publica solo el {fecha['fecha']} a las {fecha['hora']}" if fecha else ""))
+    if rd.get("url") and fecha:  # 🔁 la nueva ya está arriba con su fecha: ahora sí se borra la vieja
+        _poner(cid, reeditar={**rd, "borrar": True})
+        _poner_miniatura(cid)
+        _borrar_viejo(cid)
+        return
     _poner_miniatura(cid)
+
+
+# ---------- 🔁 reeditar con el estilo nuevo lo que todavía no se publica ----------
+MARGEN_REEDITAR = 6 * 3600  # si sale en menos de 6 h no da tiempo de rehacerlo: se deja como está
+ESTILO_VIDEO = "documental-2026-12"  # súbele cuando cambie el estilo y quieras rehacer lo que no ha salido
+
+
+def _hora_programada(programado: str | None) -> float | None:
+    """«2026-12-08 18:00» (hora de la agenda) → segundos; None si no hay fecha."""
+    try:
+        return dt.datetime.strptime(programado or "", "%Y-%m-%d %H:%M").replace(tzinfo=fb.agenda.ZONA).timestamp()
+    except ValueError:
+        return None
+
+
+def reeditables() -> list[dict]:
+    """Casos con video hecho que todavía NO se publican: sin subir, o programados con más de 6 h por delante.
+    Los privados sin fecha no entran (pudiste haberlos publicado a mano en YouTube Studio)."""
+    out = []
+    for cid in estado()["casos"]:
+        c = caso(cid)
+        if not c or (c.get("reeditar") and not c.get("hecho")) or c.get("saltado") or not (carpeta(cid) / "video.mp4").exists():
+            continue
+        if c.get("estilo_video") == ESTILO_VIDEO:
+            continue  # ya está hecho con el estilo de hoy
+        if any((p or {}).get("estado") == "trabajando" for p in (c.get("pasos") or {}).values()):
+            continue  # está a media chamba: se reedita cuando acabe
+        if c.get("url"):
+            t = _hora_programada(c.get("programado"))
+            if not t or t - time.time() < MARGEN_REEDITAR:
+                continue
+        out.append({"id": cid, "numero": c.get("numero"), "marca": c.get("marca"), "programado": c.get("programado") or ""})
+    return out
+
+
+def marcar_reedicion(cid: str) -> bool:
+    """Vuelve a hacer fotos (Google primero) y video con el estilo de hoy; se sube con la misma fecha y se borra el viejo.
+    El guion, la voz, la miniatura y la revisión se quedan como estaban (no gasta plan)."""
+    if cid not in [x["id"] for x in reeditables()]:
+        return False
+    c = caso(cid)
+    for nombre in ("video.mp4", "material.json"):  # respaldo de lo de antes
+        f = carpeta(cid) / nombre
+        if f.exists():
+            f.replace(carpeta(cid) / f"{f.stem}-v1{f.suffix}")
+    _poner(cid, reeditar={"url": c.get("url") or "", "programado": c.get("programado") or "", "desde": time.time()},
+           url=None, hecho=None, tid=None, servidor=False)
+    for clave in ("material", "video", "youtube"):
+        _paso(cid, clave, "pendiente", error=None, intentos=0, detalle="")
+    _bitacora(cid, "🔁 Reedición con el estilo nuevo: fotos de Google y video otra vez"
+              + (f"; se sube con la misma fecha ({c.get('programado')}) y se borra el viejo" if c.get("url") else ""))
+    return True
+
+
+def _borrar_viejo(cid: str) -> None:
+    """Borra de YouTube la versión vieja SOLO si todavía no se publica. Si falla, el paso se reintenta (la nueva ya
+    quedó guardada y no se vuelve a subir)."""
+    c = caso(cid)
+    rd = c.get("reeditar") or {}
+    if not rd.get("url") or not rd.get("borrar"):
+        return
+    t = _hora_programada(rd.get("programado"))
+    if not t or t <= time.time():
+        _poner(cid, reeditar={**rd, "borrar": False})
+        _bitacora(cid, "⚠️ La versión vieja ya se publicó: no la borro. Revisa en YouTube Studio cuál dejas.")
+        return
+    if not DEMO:
+        from . import youtube
+        youtube.borrar_video(rd["url"], canal=_canal().get("canal_youtube"))
+    _poner(cid, reeditar={**rd, "borrar": False, "borrado": time.time()})
+    _bitacora(cid, "🗑️ Borré de YouTube la versión vieja")
 
 
 def _url(vid: str) -> str:
@@ -1074,6 +1166,8 @@ def _trabajar() -> None:
             try:
                 FUNCIONES[clave](cid, caso(cid))
                 _paso(cid, clave, "listo", detalle="", error=None, intentos=0)
+                if clave == "video" and not caso(cid).get("servidor"):
+                    _poner(cid, estilo_video=ESTILO_VIDEO)  # hecho en tu compu con el estilo de hoy: no hace falta reeditarlo
             except Exception as exc:  # noqa: BLE001 — se anota y se reintenta
                 n = (p.get("intentos") or 0) + 1
                 _paso(cid, clave, "error", error=str(exc)[:300], intentos=n)
@@ -1136,6 +1230,15 @@ def accion(d: dict) -> dict:
         _poner(cid, tid=None, servidor=False)
         _paso(cid, "video", "pendiente", error=None, intentos=0)
         _bitacora(cid, "🔁 Rehago el video")
+    elif a == "reeditar" and cid:
+        if not marcar_reedicion(cid):
+            return {"error": "Ese caso ya se publicó, sale en menos de 6 horas o no tiene video."}
+    elif a == "reeditar_no_publicados":
+        hechos = [x for x in reeditables() if marcar_reedicion(x["id"])]
+        if not hechos:
+            return {"error": "No hay videos sin publicar que dé tiempo de reeditar."}
+        vuelta()
+        return {"ok": True, "reeditar": [f"#{x['numero']} {x['marca']}" for x in hechos]}
     elif a == "saltar" and cid:
         c = _poner(cid, saltado=True)
         _tema_hecho(c, "saltado")
@@ -1182,7 +1285,9 @@ def resumen() -> dict:
     return {"activa": e["activa"], "actual": actual, "casos": casos, "temas": temas, "ahora": time.time(),
             "trabajando": bool(_hilo.get("trabajo") and _hilo["trabajo"].is_alive()), "plan": _plan(),
             "azure": bool(fb._azure()) or DEMO, "canal": bool(_canal().get("canal_youtube")) or DEMO,
-            "compus": _compus_noir()}
+            "compus": _compus_noir(), "reeditables": reeditables(),
+            "reeditando": [f"#{caso(x).get('numero')} {caso(x).get('marca')}" for x in e["casos"]
+                           if caso(x).get("reeditar") and not caso(x).get("hecho")]}
 
 
 def archivo(cid: str, nombre: str) -> Path | None:
