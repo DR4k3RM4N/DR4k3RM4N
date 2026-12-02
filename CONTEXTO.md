@@ -121,6 +121,16 @@ fondo para llenar 16:9. Se automatizó:
   instalarla; Iván también agrega las apps de dinero que lee en las grabaciones. Bandeja → "⭐ Lista de deseos" con
   "📱 Probar ahora"/"Quitar". 🔁 Con el piloto prendido y el cel disponible, `_ciclo_deseos` prueba la siguiente
   (una a la vez, sin otros videos en producción, `DESEOS_POR_DIA`, 2 por defecto) → video → más anuncios → más deseos.
+  🚫 (dic 2026, tras videos de Brazino777/Afun/préstamos) `_app_prohibida` (nombre+promesa+paquete, y el título/app_id
+  que regresa buscador) frena casinos/apuestas/préstamos/trading en `agregar_deseos`, `_ciclo_deseos` y `_probar_deseo`:
+  quedan `descartada` con `motivo` y nunca llegan a `iniciar_proyecto`. Lista: ajuste `deseos_prohibidas`
+  (si no hay, `DESEOS_PROHIBIDAS`). `_partir_deseo` quita las notas del robot «(…Patrocinado)» y separa entradas con
+  varias apps (`;` o comas) en una por parte; si una sin paquete sigue revuelta, no se arma un `web:` con ese nombre.
+  (dic 2026, «Caliente Sports (Obtén $1, 000…)» quedó en pedazos) `_partir_nivel` solo corta afuera de paréntesis y
+  nunca en comas entre números; `agregar_deseos` revisa `_app_prohibida` con el anuncio completo antes de partir, tira
+  pedazos sin paquete que empiezan con número o sin 3 letras (`_nombre_roto`, «000 MXN»), y `_limpiar_deseos` al
+  arrancar descarta las pendientes viejas prohibidas o rotas. Se sumaron casas de apuestas (Caliente, Hard Rock,
+  Codere…) a `DESEOS_PROHIBIDAS`; «sports» solo como palabra completa (`DESEOS_PALABRA_COMPLETA`).
 
 ## 3e. Miniaturas ilustradas (nov 2026)
 Estilo de Miguel para "Apps que sí pagan" (sus referencias: caricatura 2D vibrante, personaje expresivo con el cel,
@@ -351,6 +361,14 @@ Claude real: se ve muy parecido a sus referencias. Gemini queda como opción (`M
   cerebro (tarea "director" = Opus, plan) da informe + `ordenes` de una lista segura (`ORDENES`: continuar_todo,
   reinicio_forzoso, reintentar/saltar(>6 h)/prender quienmato, piloto_on, pedir_ideas) que `ejecutar()` hace y anota en
   `ordenes`; avisa al jefe. Página: interruptor 🟢 y bitácora de órdenes.
+- **⏸️ Pausa de producción (29 nov)**: las reglas deshacían la pausa de Miguel (piloto_on, continuar_todo re-prendía
+  Quién mató, reintento c/h del tope diario de YouTube). `director.json`: `pausa` (general) y `pausadas` (categorías;
+  migración: si faltaba la clave → pausa=True, pausadas=["apps"]). `permitido()` da False con pausa o categoría pausada
+  (solo frena arranques; lo aprobado se publica). `reglas()` con pausa no hace nada; sin pausa ignora errores/ideas de
+  pausadas, no reintenta Quién mató si está apagado, y con «exceeded the number of videos» espera 24 h.
+  `edicion_continuar/reinicio` no llaman `quienmato.continuar()` con pausa o «expedientes» pausado; continuar salta
+  proyectos de pausadas. `_ciclo_deseos` no prueba apps con pausa o «apps» pausado. Órdenes `pausar_produccion` /
+  `reanudar_produccion` (canal vacío = general). El informe no ejecuta órdenes de `ARRANQUE` con pausa.
 - **🎯 Director que revisa, instruye y aprende (28 nov)**: Quién mató tiene paso 7 «Revisión del director»
   (`quienmato.paso_revision` → `director.revisar_video`): técnico gratis (duración ≥ 95 % de la voz, audio, tamaño;
   si falla se rehace el video 1 vez) + contenido con Sonnet (tarea "director_revision", plan) → nota/aciertos/problemas
@@ -403,6 +421,21 @@ Claude real: se ve muy parecido a sus referencias. Gemini queda como opción (`M
   subir solos. (6) `telegram.enviar_video` (si pesa >48 MB, copia 480p con ffmpeg) + orden `mandar_videos`
   (`director._ultimos_videos`: fraudes/apps de `proyectos`, expedientes de quienmato). (7) /director: «🗑️ Borrar
   todo» en fallas y «🗑️ Borrar todas» en órdenes (solo oculta: `ordenes_vistas_desde`; las reglas siguen viéndolas).
+- **🖼️ Miniaturas v3 y tope 429 de YouTube (28 nov)**: `poner_miniaturas_faltantes` sube máx. 3 por tanda
+  (`MINI_POR_VUELTA`), una tanda por hora sin `forzar` (`oficina.json["mini_tanda"]`), orden: públicos primero y luego
+  `programado`/`publicar_en` más cercano; si sale 429/«too many thumbnails» (`_es_limite`) corta la tanda y guarda
+  `mini_pausa_hasta` (24 h, también con `forzar`; `_poner_miniatura` tampoco intenta). `MINI_VERSION=3`: diseño en
+  `dibujar_miniatura(marca, foto, gancho, numero, destino)`; logos y fotos con relación >1.9 o <0.8 van completas
+  («contain») en la mitad derecha; `_mejor_foto` premia marca + fachada/tienda/avión/producto y castiga <600 px; gancho =
+  renglones de `miniatura_a` juntos cortados en palabra (`_gancho_corto`). Se rehace también la de casos aún sin subir
+  (Gigante v1) y `_poner_miniatura` nunca sube una `mini_v` vieja. Fábrica vieja: `render/miniatura-marca.jpg` (foto
+  de `fabrica/material/fotos` cuyo título diga la marca, si no `fb.buscar_material` en `render/mini-marca`; gancho de
+  `fabrica/guion.json` o `03-publicacion.md`), `fabrica.mini_v=3` y `miniatura_puesta=False` para resubirla.
+- **🧹 Marca rota «Aeroméxico? No: Aero California» (#026, 29 nov)**: `fb._marca_limpia` («X? No: Y»/«X no, Y» → Y; sin
+  ¿?, [investigar] ni espacios de más) en `proponer_temas` y `quienmato.nuevo_caso`. `quienmato._limpiar_marcas()` (una
+  vez, `oficina.json["marcas_limpias"]`) corrige casos y temas en fila sin cambiar id/carpeta: `mini_v=0` (se rehace
+  sola, respeta `mini_pausa_hasta`), `marca_descartada` (`_foto_heroe` no escoge sus fotos) y, si ya se subió sin
+  publicar, título nuevo con `youtube.editar_video`. `_gancho_de` también quita el renglón con la marca rota.
 
 ## 4. Pendientes y problemas conocidos
 - **✅ RESUELTO (nov 2026)**: plugin 1.3 activo + contraseña de aplicación nueva; `--probar-wordpress` da "FUNCIONA".
@@ -718,6 +751,9 @@ afiliado/creador**. Lo que ya se sabe y lo que conviene:
   ya no lo marca como error: `_esperar_cupo` deja el video en "revision" con `p["cupo"]` (reintento) y
   `cupo_lleno[canal]` = ahora + 3 h (no se intentan más subidas a ese canal). `_reintentar_cupo` (cada 10 min en
   `_agenda`) prueba UN video por canal; si entra, los demás de la fila siguen enseguida. Un solo aviso al jefe.
+  Los de "revision" + `cupo` ya están aprobados: la Bandeja no los cuenta (ni el numerito) y salen aparte en «⏳ En fila
+  para YouTube»; el chip dice «En fila para YouTube»; director (`en_fila_youtube`), Paola y Telegram tampoco los
+  cuentan como «esperan tu revisión». El estado interno no cambia (lo usa `_reintentar_cupo`).
 - **🖥️ Varias ediciones a la vez por compu**: la compu manda `capacidad` (auto: 3 con NVENC, 2 con ≥12 hilos, 1; o
   `SALA_A_LA_VEZ`) y `libres`; la sala le asigna varios trabajos en `c["activos"]` y responde `trabajos` (lista); la
   compu corre cada uno en su hilo (`arrancar`). Sala/compu viejas siguen con un trabajo. El servidor ya no se lleva

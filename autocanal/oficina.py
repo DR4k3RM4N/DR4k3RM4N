@@ -58,6 +58,14 @@ LIMITE_DIARIO = float(config.env("LIMITE_DIARIO", "1") or 0)
 REANUDAR_MAX = 2
 ESTADO_TEXTO = {"produccion": "en producción", "publicando": "publicándose", "publicado": "publicado",
                 "descartado": "descartado"}  # veces seguidas que la oficina retoma sola un video interrumpido
+# 🚫 ⭐ Lista de deseos: temas que nunca se graban (se cambia en estilo → ajustes «deseos_prohibidas»)
+DESEOS_PROHIBIDAS = ["casino", "slot", "777", "apuesta", "bet", "brazino", "draftea", "afun", "giros gratis", "ruleta",
+                     "poker", "bingo", "prestamo", "credito", "loan", "cash max", "moneyman", "cushqui", "finanzas",
+                     "credivenus", "vetafacil", "trading", "forex", "broker", "opciones binarias",
+                     "caliente", "sports", "deportiv", "hard rock", "codere", "strendus", "playdoit", "betcris",
+                     "winpot", "bono de bienvenida", "apuestas"]
+DESEOS_PALABRA_COMPLETA = {"sports"}  # estas solo cuentan solas («sports», no «esports» ni «sportsfit»)
+MOTIVO_PROHIBIDA = "regla: sin casinos/apuestas/préstamos/trading"
 
 AGENTES = [
     # id, nombre, rol, color de ropa, peinado
@@ -407,7 +415,7 @@ class Oficina:
                 trabajando = [t for t in self.tareas if t["proyecto"] == p["id"] and t["estado"] == "trabajando"]
                 quien = ", ".join(f"{self.agentes[t['agente']]['nombre']} ({t['accion'].lower()})" for t in trabajando)
                 lineas.append(f"🎞️ *{p['titulo']}*: {quien or 'pasando de un escritorio a otro'}")
-            revision = [p["titulo"] for p in self.proyectos.values() if p["estado"] == "revision"]
+            revision = [p["titulo"] for p in self.proyectos.values() if p["estado"] == "revision" and not p.get("cupo")]
             errores = [p["titulo"] for p in self.proyectos.values() if p["estado"] == "error"]
             ideas = len(self._pendientes())
             gasto = self._resumen_gasto()
@@ -604,7 +612,7 @@ class Oficina:
             elif tipo == "estado":
                 partes.append(self._resumen_estado())
             elif tipo == "pendientes":
-                revision = [p["titulo"] for p in self.proyectos.values() if p["estado"] == "revision"]
+                revision = [p["titulo"] for p in self.proyectos.values() if p["estado"] == "revision" and not p.get("cupo")]
                 partes.append("💡 *Ideas:*\n" + self._lista_ideas()
                               + ("\n\n👀 *Para revisar en la oficina:* " + ", ".join(revision) if revision else ""))
         texto = "\n\n".join(x for x in partes if x) or "👍"
@@ -1018,10 +1026,90 @@ class Oficina:
         import difflib
         return min(len(ka), len(kb)) >= 5 and difflib.SequenceMatcher(None, ka, kb).ratio() >= 0.88
 
+    @staticmethod
+    def _app_prohibida(nombre: str, promesa: str = "", paquete: str = "") -> bool:
+        """🚫 Casinos, apuestas, préstamos y trading no entran al canal (dic 2026: se colaron Brazino777, Afun y
+        préstamos por la ⭐ lista). La lista se cambia en estilo → ajustes «deseos_prohibidas»."""
+        import unicodedata
+
+        def limpio(t: str) -> str:
+            t = unicodedata.normalize("NFKD", t or "").encode("ascii", "ignore").decode().lower()
+            return re.sub(r"[^a-z0-9]+", " ", t).strip()
+
+        try:
+            lista = estilo.cargar()["ajustes"].get("deseos_prohibidas") or DESEOS_PROHIBIDAS
+        except Exception:  # noqa: BLE001 — si no se puede leer el estilo, la lista de siempre
+            lista = DESEOS_PROHIBIDAS
+        texto = " " + limpio(" ".join([nombre or "", promesa or "", paquete or ""])) + " "
+        for palabra in lista:
+            p = limpio(palabra)
+            if not p:
+                continue
+            if p == "bet":  # «bet» sola o pegada al final: lasbet, stadiobet, bet365 (pero no «alphabet»)
+                if any(m.group(0) != "alphabet" for m in re.finditer(r"[a-z]*bet(?![a-z])", texto)):
+                    return True
+            elif p.isdigit():
+                if p in texto:
+                    return True
+            elif p in DESEOS_PALABRA_COMPLETA:
+                if re.search(r"(?<![a-z0-9])" + re.escape(p) + r"(?![a-z0-9])", texto):
+                    return True
+            elif re.search(r"(?<![a-z0-9])" + re.escape(p), texto):
+                return True
+        return False
+
+    @classmethod
+    def _partir_deseo(cls, nombre: str) -> list[str]:
+        """El robot/Iván a veces anota varias apps en una entrada («A: x; B: y», «CrediVenus, DiDi Finanzas, VetaFácil
+        (sugerencias 'Patrocinado')»): se quitan sus notas entre paréntesis y se separa en una app por parte."""
+        t = re.sub(r"\s*\([^)]*(patrocinad|ficha|sugerencia|google play|play store|anuncio|marcad)[^)]*\)?", "",
+                   nombre or "", flags=re.I).strip()
+        puntos = cls._partir_nivel(t, ";")
+        if len(puntos) >= 2:  # las partes sin nombre que sirva («A: x») se tiran
+            return [p.strip(" .") for p in puntos if len(cls._clave_app(p)) >= 3]
+        comas = [p.strip(" .") for p in cls._partir_nivel(t, ",")]
+        if len(comas) >= 2 and all(len(cls._clave_app(p)) >= 3 and (p[:1].isupper() or p[:1].isdigit()) for p in comas):
+            return comas
+        return [t] if t else []
+
+    @staticmethod
+    def _partir_nivel(t: str, seps: str) -> list[str]:
+        """Separa por `seps` solo afuera de paréntesis/corchetes y nunca en una coma entre números: «Caliente Sports
+        (Obtén $1, 000 Gratis), Hard Rock Bet» → 2 partes, no «…$1» / «000 Gratis)» (dic 2026)."""
+        partes, actual, nivel = [], "", 0
+        for i, c in enumerate(t):
+            if c in "([":
+                nivel += 1
+            elif c in ")]":
+                nivel = max(0, nivel - 1)
+            elif c in seps and nivel == 0 and not (
+                    c == "," and re.search(r"\d\s*$", t[:i]) and re.match(r"\s*\d", t[i + 1:])):
+                partes.append(actual)
+                actual = ""
+                continue
+            actual += c
+        return partes + [actual]
+
+    @staticmethod
+    def _nombre_roto(nombre: str) -> bool:
+        """Pedazos que no son app («000 MXN», «$5»): empiezan con número o no traen 3 letras seguidas."""
+        return bool(re.match(r"\s*\d", nombre or "")) or not re.search(r"[^\W\d_]{3}", nombre or "")
+
     def _limpiar_deseos(self) -> int:
-        """Junta las repetidas que ya estén en la lista (deja una; si alguna traía su página de Play Store, se queda)."""
+        """Junta las repetidas que ya estén en la lista (deja una; si alguna traía su página de Play Store, se queda).
+        También descarta las pendientes que ya son prohibidas o quedaron rotas por el corte viejo de comas."""
         quitadas = 0
         with self.lock:
+            for d in self.deseos:
+                if d["estado"] != "pendiente":
+                    continue
+                if self._app_prohibida(d["nombre"], d.get("promesa") or "", d.get("paquete") or ""):
+                    d["estado"], d["motivo"] = "descartada", MOTIVO_PROHIBIDA
+                elif not d.get("paquete") and self._nombre_roto(d["nombre"]):
+                    d["estado"], d["motivo"] = "descartada", "nombre roto"
+                else:
+                    continue
+                quitadas += 1
             pendientes = [d for d in self.deseos if d["estado"] == "pendiente"]
             for i, d in enumerate(pendientes):
                 if d["estado"] != "pendiente":
@@ -1044,10 +1132,29 @@ class Oficina:
         agregados = []
         with self.lock:
             hechos_nombres = [{"nombre": p.get("titulo", ""), "paquete": p["id"].split("~")[0]} for p in self.proyectos.values()]
+            separadas = []  # una app por entrada (si venían varias juntas, el paquete no se sabe de cuál es)
             for d in lista:
+                # 🚫 se revisa el anuncio completo antes de partirlo: el monto o el «Bono» también cuentan
+                prohibida = self._app_prohibida(d.get("nombre") or "", d.get("promesa") or "", d.get("paquete") or "")
+                partes = self._partir_deseo(d.get("nombre") or "")
+                if len(partes) > 1:
+                    separadas += [{**d, "nombre": p, "paquete": "", "url": "", "_prohibida": prohibida} for p in partes]
+                else:
+                    separadas.append({**d, "nombre": partes[0] if partes else "", "_prohibida": prohibida})
+            for d in separadas:
                 nombre, paquete = (d.get("nombre") or "").strip()[:80], (d.get("paquete") or "").strip()[:150]
                 if len(nombre) < 3 and not paquete:
                     continue
+                if not paquete and self._nombre_roto(nombre):
+                    continue  # pedazo de monto («000 MXN»), no es app
+                if d.get("_prohibida") or self._app_prohibida(nombre, d.get("promesa") or "", paquete):
+                    if not any(self._misma_app(x, nombre, paquete) for x in self.deseos):
+                        self.deseos.append({"id": uuid.uuid4().hex[:8], "nombre": nombre or paquete, "paquete": paquete,
+                                            "url": d.get("url", ""), "promesa": (d.get("promesa") or "")[:200],
+                                            "visto_en": visto_en, "creado": time.time(), "estado": "descartada",
+                                            "motivo": MOTIVO_PROHIBIDA})
+                        self._tocar()
+                    continue  # 🚫 casino/apuestas/préstamos/trading: no es deseo nuevo
                 igual = next((x for x in self.deseos if self._misma_app(x, nombre, paquete)), None)
                 if igual:  # ya estaba: si ahora trae su página de Play Store, se la ponemos
                     if paquete and not igual.get("paquete"):
@@ -1083,10 +1190,23 @@ class Oficina:
         """⭐ → video: con su paquete se arma el proyecto directo; si solo hay nombre, Paola la busca."""
         from agentes import buscador
 
+        def descartar(motivo: str) -> None:
+            with self.lock:
+                d["estado"], d["motivo"] = "descartada", motivo
+                d.pop("iniciado", None)  # no cuenta para el tope del día
+                self._tocar()
+            self.decir("productora", f"🚫 «{d['nombre']}» de tu lista de deseos no se graba ({motivo}).")
+
+        if self._app_prohibida(d["nombre"], d.get("promesa") or "", d.get("paquete") or ""):
+            return descartar(MOTIVO_PROHIBIDA)
+        partes = self._partir_deseo(d["nombre"])
+        if not d.get("paquete") and len(partes) != 1:
+            return descartar("eran varias apps en una sola entrada")  # no se arma un «web:» con el nombre revuelto
+        nombre = partes[0] if partes else d["nombre"]  # sin las notas del robot entre paréntesis
         app = {"app_id": d["paquete"], "titulo": d["nombre"]} if d.get("paquete") else None
         if not app:
             try:
-                app = buscador.encontrar_app(d["nombre"], set()) or buscador.fuera_de_play(d["nombre"])
+                app = buscador.encontrar_app(nombre, set()) or buscador.fuera_de_play(nombre)
             except Exception as exc:  # noqa: BLE001
                 print(f"aviso: deseo {d['nombre']}: {exc}")
         if not app:
@@ -1095,6 +1215,8 @@ class Oficina:
                 self._tocar()
             self.decir("productora", f"No encontré «{d['nombre']}» de tu lista de deseos; la dejo marcada.")
             return
+        if self._app_prohibida(app.get("titulo") or "", "", app.get("app_id") or ""):
+            return descartar(MOTIVO_PROHIBIDA)
         self.iniciar_proyecto({"app_id": app["app_id"], "titulo": app["titulo"],
                                "angulo": f"Probé {app['titulo']}: ¿paga o es estafa?",
                                "fuera_de_play": bool(app.get("fuera_de_play")), "personalizada": True,
@@ -1137,6 +1259,10 @@ class Oficina:
                     if pendientes:
                         self._arrancar_mejor(pendientes)
                 # 🔁 la cadena de anuncios: no espera a que se acaben las ideas, solo a que el cel esté libre
+                from agentes import director
+                ed = director.estado()
+                if ed["pausa"] or "apps" in ed["pausadas"]:
+                    continue  # ⏸️ producción o Apps en pausa: no se prueban apps nuevas en el cel
                 tope = self.deseos_por_dia()
                 if not tope or self._cel_ocupado() or self.en_produccion() >= self.a_la_vez() + 2:
                     continue
@@ -1144,7 +1270,15 @@ class Oficina:
                     hoy = self._hoy()
                     hechos_hoy = sum(1 for d in self.deseos if d.get("iniciado") and
                                      dt.datetime.fromtimestamp(d["iniciado"], ZoneInfo(IDEAS_ZONA)).date().isoformat() == hoy)
-                    pendientes_d = [d for d in self.deseos if d["estado"] == "pendiente"]
+                    pendientes_d = []
+                    for d in self.deseos:
+                        if d["estado"] != "pendiente":
+                            continue
+                        if self._app_prohibida(d["nombre"], d.get("promesa") or "", d.get("paquete") or ""):
+                            d["estado"], d["motivo"] = "descartada", MOTIVO_PROHIBIDA  # 🚫 las que ya estaban
+                            self._tocar()
+                            continue
+                        pendientes_d.append(d)
                     # primero las que tienen su página de Play Store (se encuentran seguro), en el orden en que salieron
                     siguiente = next((d for d in pendientes_d if d.get("paquete")), None) or next(iter(pendientes_d), None)
                 if not siguiente or hechos_hoy >= tope or not prueba_mod.celular_disponible():
@@ -1816,15 +1950,21 @@ class Oficina:
     def edicion_continuar(self) -> dict:
         """▶ Continuar: Expedientes reintenta sus casos con problema (desde el paso donde iban; si la compu ya tiene el
         video hecho, solo lo sube) y los videos del edificio que fallaron se retoman donde se quedaron."""
-        from agentes import expedientes_fabrica as fb
+        from agentes import director, expedientes_fabrica as fb
         hechos = []
-        try:
-            from agentes import quienmato
-            quienmato.continuar()
-            hechos.append("¿Quién MATÓ a…?: sigo desde el paso que iba")
-        except Exception as exc:  # noqa: BLE001
-            hechos.append(f"Expedientes falló: {str(exc)[:120]}")
+        e = director.estado()
+        if e["pausa"] or "expedientes" in e["pausadas"]:  # ⏸️ pausado: no se re-prende ¿Quién MATÓ a…?
+            hechos.append("¿Quién MATÓ a…?: en pausa, no lo toco")
+        else:
+            try:
+                from agentes import quienmato
+                quienmato.continuar()
+                hechos.append("¿Quién MATÓ a…?: sigo desde el paso que iba")
+            except Exception as exc:  # noqa: BLE001
+                hechos.append(f"Expedientes falló: {str(exc)[:120]}")
         for p in list(self.proyectos.values()):
+            if p["estado"] == "error" and director.categoria_canal(p.get("canal")) in e["pausadas"]:
+                continue  # ⏸️ categoría en pausa (p. ej. Apps): no se retoma
             if p["estado"] == "error" and "error" not in self.accion_proyecto(p["id"], "reintentar"):
                 hechos.append(f"Edificio: retomo «{p['titulo']}»")
         return {"ok": True, "hechos": hechos}
@@ -1839,12 +1979,17 @@ class Oficina:
             hechos += [f"Sala: solté «{x}»" for x in r.get("cancelados") or []]
         except (requests.RequestException, ValueError) as exc:
             hechos.append(f"La sala no contestó ({exc})")
-        try:
-            from agentes import quienmato
-            quienmato.continuar()
-            hechos.append("¿Quién MATÓ a…?: retomo el caso desde el paso que iba")
-        except Exception as exc:  # noqa: BLE001
-            hechos.append(f"Expedientes falló: {str(exc)[:120]}")
+        from agentes import director
+        e = director.estado()
+        if e["pausa"] or "expedientes" in e["pausadas"]:  # ⏸️ pausado: no se re-prende ¿Quién MATÓ a…?
+            hechos.append("¿Quién MATÓ a…?: en pausa, no lo toco")
+        else:
+            try:
+                from agentes import quienmato
+                quienmato.continuar()
+                hechos.append("¿Quién MATÓ a…?: retomo el caso desde el paso que iba")
+            except Exception as exc:  # noqa: BLE001
+                hechos.append(f"Expedientes falló: {str(exc)[:120]}")
         for p in list(self.proyectos.values()):
             if p["estado"] == "error":
                 if "error" not in self.accion_proyecto(p["id"], "reintentar"):
