@@ -62,10 +62,11 @@ La edición de los videos la hace el kit Remotion (`salaedicion/motion/src/Edu.t
 
 1. **Telegram**: se estaba configurando (`oficina.py --configurar-telegram`, el bot se crea con @BotFather). Prefirió
    Telegram porque WhatsApp de Meta le dio flojera.
-2. **Token de GitHub para el taller del director**:
-   - Se crea en github.com/settings/personal-access-tokens/new.
-   - Solo el repo DR4k3RM4N/DR4k3RM4N, con el permiso Contents: Read and write.
-   - Se guarda con `oficina.py --configurar-github`.
+2. ✅ **Token de GitHub del taller: ya funciona.** Entre el 28 nov y el 2 dic el director subió 6 arreglos suyos
+   (autor «Director de producción»): miniaturas con la marca, subida de 3 en 3 por el límite de YouTube, «Aero
+   California», respetar la pausa y la lista de deseos sin casinos/apuestas/préstamos. **Antes de subir algo, haz
+   `git fetch` y `git merge` de la rama:** el director también sube a ella. Revisa de vez en cuando lo que sube:
+   `git log --author="Director"`.
 3. **Kodak está subido dos veces** (#007 de la fábrica vieja y #008 de la oficina nueva, los dos programados). Falta
    que decida si se le quita la programación al #008.
 4. Verificar el teléfono del canal en **youtube.com/verify** si YouTube rechaza las miniaturas (error 403).

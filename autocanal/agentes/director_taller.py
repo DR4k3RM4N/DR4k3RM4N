@@ -111,6 +111,7 @@ def _sistema() -> str:
         "- Que lo que ya está guardado siga funcionando (estados viejos en JSON, casos ya hechos).\n"
         "- Compila cada .py que cambies con `python3 -m py_compile archivo` y cada .js con `node --check archivo`.\n"
         "- Agrega una línea corta en CONTEXTO.md, en la sección del tema, explicando el arreglo.\n"
+        "- No dejes archivos de prueba ni temporales (si haces uno para probar, bórralo antes de terminar).\n"
         "- Si no estás seguro de la causa o el arreglo es grande o peligroso, NO lo hagas: hecho=false y explica.\n"
         "- riesgo «alto» = toca el flujo de publicar/borrar en YouTube, dinero, o muchos archivos: Miguel lo aprueba antes."
     )
@@ -147,6 +148,14 @@ def _revisar_cambio() -> list[str]:
     archivos = [x for x in _git("diff", "--cached", "--name-only").splitlines() if x]
     if not archivos:
         raise RuntimeError("no cambió nada")
+    nuevos = [x for x in _git("diff", "--cached", "--name-only", "--diff-filter=A").splitlines() if x]
+    basura = [a for a in nuevos if "/" not in a and not a.endswith(".md") or re.search(r"(^|/)(prueba|test)?_?.*tmp.*\.py$|(^|/)prueba_", a)]
+    for a in basura:  # 🧹 archivos de prueba que olvidó borrar: no se suben
+        _git("rm", "-q", "--cached", "-f", a)
+        (TALLER / a).unlink(missing_ok=True)
+    archivos = [a for a in archivos if a not in basura]
+    if not archivos:
+        raise RuntimeError("no cambió nada (solo había archivos de prueba)")
     malos = [a for a in archivos if PROHIBIDO.search(a)]
     if malos:
         raise RuntimeError(f"tocó archivos que no debe: {', '.join(malos)}")
