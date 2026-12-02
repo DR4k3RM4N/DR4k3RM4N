@@ -126,6 +126,11 @@ fondo para llenar 16:9. Se automatizó:
   quedan `descartada` con `motivo` y nunca llegan a `iniciar_proyecto`. Lista: ajuste `deseos_prohibidas`
   (si no hay, `DESEOS_PROHIBIDAS`). `_partir_deseo` quita las notas del robot «(…Patrocinado)» y separa entradas con
   varias apps (`;` o comas) en una por parte; si una sin paquete sigue revuelta, no se arma un `web:` con ese nombre.
+  (dic 2026, «Caliente Sports (Obtén $1, 000…)» quedó en pedazos) `_partir_nivel` solo corta afuera de paréntesis y
+  nunca en comas entre números; `agregar_deseos` revisa `_app_prohibida` con el anuncio completo antes de partir, tira
+  pedazos sin paquete que empiezan con número o sin 3 letras (`_nombre_roto`, «000 MXN»), y `_limpiar_deseos` al
+  arrancar descarta las pendientes viejas prohibidas o rotas. Se sumaron casas de apuestas (Caliente, Hard Rock,
+  Codere…) a `DESEOS_PROHIBIDAS`; «sports» solo como palabra completa (`DESEOS_PALABRA_COMPLETA`).
 
 ## 3e. Miniaturas ilustradas (nov 2026)
 Estilo de Miguel para "Apps que sí pagan" (sus referencias: caricatura 2D vibrante, personaje expresivo con el cel,

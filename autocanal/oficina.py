@@ -61,7 +61,10 @@ ESTADO_TEXTO = {"produccion": "en producción", "publicando": "publicándose", "
 # 🚫 ⭐ Lista de deseos: temas que nunca se graban (se cambia en estilo → ajustes «deseos_prohibidas»)
 DESEOS_PROHIBIDAS = ["casino", "slot", "777", "apuesta", "bet", "brazino", "draftea", "afun", "giros gratis", "ruleta",
                      "poker", "bingo", "prestamo", "credito", "loan", "cash max", "moneyman", "cushqui", "finanzas",
-                     "credivenus", "vetafacil", "trading", "forex", "broker", "opciones binarias"]
+                     "credivenus", "vetafacil", "trading", "forex", "broker", "opciones binarias",
+                     "caliente", "sports", "deportiv", "hard rock", "codere", "strendus", "playdoit", "betcris",
+                     "winpot", "bono de bienvenida", "apuestas"]
+DESEOS_PALABRA_COMPLETA = {"sports"}  # estas solo cuentan solas («sports», no «esports» ni «sportsfit»)
 MOTIVO_PROHIBIDA = "regla: sin casinos/apuestas/préstamos/trading"
 
 AGENTES = [
@@ -1048,6 +1051,9 @@ class Oficina:
             elif p.isdigit():
                 if p in texto:
                     return True
+            elif p in DESEOS_PALABRA_COMPLETA:
+                if re.search(r"(?<![a-z0-9])" + re.escape(p) + r"(?![a-z0-9])", texto):
+                    return True
             elif re.search(r"(?<![a-z0-9])" + re.escape(p), texto):
                 return True
         return False
@@ -1058,17 +1064,52 @@ class Oficina:
         (sugerencias 'Patrocinado')»): se quitan sus notas entre paréntesis y se separa en una app por parte."""
         t = re.sub(r"\s*\([^)]*(patrocinad|ficha|sugerencia|google play|play store|anuncio|marcad)[^)]*\)?", "",
                    nombre or "", flags=re.I).strip()
-        if ";" in t:  # las partes sin nombre que sirva («A: x») se tiran
-            return [p.strip(" .") for p in t.split(";") if len(cls._clave_app(p)) >= 3]
-        comas = [p.strip(" .") for p in t.split(",")]
+        puntos = cls._partir_nivel(t, ";")
+        if len(puntos) >= 2:  # las partes sin nombre que sirva («A: x») se tiran
+            return [p.strip(" .") for p in puntos if len(cls._clave_app(p)) >= 3]
+        comas = [p.strip(" .") for p in cls._partir_nivel(t, ",")]
         if len(comas) >= 2 and all(len(cls._clave_app(p)) >= 3 and (p[:1].isupper() or p[:1].isdigit()) for p in comas):
             return comas
         return [t] if t else []
 
+    @staticmethod
+    def _partir_nivel(t: str, seps: str) -> list[str]:
+        """Separa por `seps` solo afuera de paréntesis/corchetes y nunca en una coma entre números: «Caliente Sports
+        (Obtén $1, 000 Gratis), Hard Rock Bet» → 2 partes, no «…$1» / «000 Gratis)» (dic 2026)."""
+        partes, actual, nivel = [], "", 0
+        for i, c in enumerate(t):
+            if c in "([":
+                nivel += 1
+            elif c in ")]":
+                nivel = max(0, nivel - 1)
+            elif c in seps and nivel == 0 and not (
+                    c == "," and re.search(r"\d\s*$", t[:i]) and re.match(r"\s*\d", t[i + 1:])):
+                partes.append(actual)
+                actual = ""
+                continue
+            actual += c
+        return partes + [actual]
+
+    @staticmethod
+    def _nombre_roto(nombre: str) -> bool:
+        """Pedazos que no son app («000 MXN», «$5»): empiezan con número o no traen 3 letras seguidas."""
+        return bool(re.match(r"\s*\d", nombre or "")) or not re.search(r"[^\W\d_]{3}", nombre or "")
+
     def _limpiar_deseos(self) -> int:
-        """Junta las repetidas que ya estén en la lista (deja una; si alguna traía su página de Play Store, se queda)."""
+        """Junta las repetidas que ya estén en la lista (deja una; si alguna traía su página de Play Store, se queda).
+        También descarta las pendientes que ya son prohibidas o quedaron rotas por el corte viejo de comas."""
         quitadas = 0
         with self.lock:
+            for d in self.deseos:
+                if d["estado"] != "pendiente":
+                    continue
+                if self._app_prohibida(d["nombre"], d.get("promesa") or "", d.get("paquete") or ""):
+                    d["estado"], d["motivo"] = "descartada", MOTIVO_PROHIBIDA
+                elif not d.get("paquete") and self._nombre_roto(d["nombre"]):
+                    d["estado"], d["motivo"] = "descartada", "nombre roto"
+                else:
+                    continue
+                quitadas += 1
             pendientes = [d for d in self.deseos if d["estado"] == "pendiente"]
             for i, d in enumerate(pendientes):
                 if d["estado"] != "pendiente":
@@ -1093,16 +1134,20 @@ class Oficina:
             hechos_nombres = [{"nombre": p.get("titulo", ""), "paquete": p["id"].split("~")[0]} for p in self.proyectos.values()]
             separadas = []  # una app por entrada (si venían varias juntas, el paquete no se sabe de cuál es)
             for d in lista:
+                # 🚫 se revisa el anuncio completo antes de partirlo: el monto o el «Bono» también cuentan
+                prohibida = self._app_prohibida(d.get("nombre") or "", d.get("promesa") or "", d.get("paquete") or "")
                 partes = self._partir_deseo(d.get("nombre") or "")
                 if len(partes) > 1:
-                    separadas += [{**d, "nombre": p, "paquete": "", "url": ""} for p in partes]
+                    separadas += [{**d, "nombre": p, "paquete": "", "url": "", "_prohibida": prohibida} for p in partes]
                 else:
-                    separadas.append({**d, "nombre": partes[0] if partes else ""})
+                    separadas.append({**d, "nombre": partes[0] if partes else "", "_prohibida": prohibida})
             for d in separadas:
                 nombre, paquete = (d.get("nombre") or "").strip()[:80], (d.get("paquete") or "").strip()[:150]
                 if len(nombre) < 3 and not paquete:
                     continue
-                if self._app_prohibida(nombre, d.get("promesa") or "", paquete):
+                if not paquete and self._nombre_roto(nombre):
+                    continue  # pedazo de monto («000 MXN»), no es app
+                if d.get("_prohibida") or self._app_prohibida(nombre, d.get("promesa") or "", paquete):
                     if not any(self._misma_app(x, nombre, paquete) for x in self.deseos):
                         self.deseos.append({"id": uuid.uuid4().hex[:8], "nombre": nombre or paquete, "paquete": paquete,
                                             "url": d.get("url", ""), "promesa": (d.get("promesa") or "")[:200],
