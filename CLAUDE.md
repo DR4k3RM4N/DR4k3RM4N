@@ -4,6 +4,8 @@ Trabajas con **Miguel** (GitHub DR4k3RM4N), de México. Tiene el canal de YouTub
 **appsquesipagan.com**. Este repo tiene su "oficina" de agentes de IA que hace los videos sola (`autocanal/`).
 Ahora quiere una **segunda oficina para TikTok Shop**.
 
+**Si existe `TRASPASO.md`, léelo primero: dice dónde quedó todo y qué sigue.**
+
 **`CONTEXTO.md` es grande (~20 mil palabras): NO lo leas completo.** Busca solo la sección del tema que te piden
 (`grep -n "^## " CONTEXTO.md` para ver el índice y luego lee esa parte; p. ej. Expedientes = sección «3n», TikTok Shop,
 Tampiqueando, sala de edición…). Así se gasta menos del plan de Miguel. Accesos y reglas del servidor: este archivo.
