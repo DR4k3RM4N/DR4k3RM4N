@@ -619,6 +619,11 @@ def _bajar_imagen(url: str, destino: Path) -> bool:
         datos = r.raw.read(12_000_000, decode_content=True)
         im = Image.open(io.BytesIO(datos))
         im.load()
+        if im.mode in ("RGBA", "LA", "P"):  # logos transparentes: sobre blanco (antes salían sobre negro)
+            im = im.convert("RGBA")
+            blanco = Image.new("RGBA", im.size, (255, 255, 255, 255))
+            blanco.alpha_composite(im)
+            im = blanco
         im = im.convert("RGB")
         if im.width < 600 or im.height < 340:
             return False
@@ -630,9 +635,30 @@ def _bajar_imagen(url: str, destino: Path) -> bool:
         return False
 
 
-def buscar_material(tema: dict, g: dict, destino: Path | None = None) -> dict:
-    """🗄️ Inés: fotos de TODOS lados (Google Imágenes + Wikimedia) y videos cortos de stock. Las fotos se bajan y se
-    revisan aquí (van dentro del paquete a tu compu); los videos los baja la compu."""
+FOTOS_POR_ESCENA = 6  # el estilo documental cambia de foto cada pocos segundos: con 3 se repetían mucho
+
+
+def _consultas_escena(marca: str, e: dict, n: int, generales: list[str]) -> list[str]:
+    """Búsquedas de Google para UNA escena, armadas solas (sin Claude): la marca + el tema, los años y los nombres
+    propios que dice la narración, y México si sale. Así salen fotos de ESE momento y no de bancos genéricos."""
+    titulo = re.sub(r"sospechoso\s*#?\d+\s*[:·-]?", "", e.get("titulo") or "", flags=re.I).strip()
+    texto = " ".join(f.get("texto", "") for f in e.get("frases") or [])
+    qs = [f"{marca} {titulo}".strip()[:80]]
+    for anio in list(dict.fromkeys(re.findall(r"\b(?:19[2-9]\d|20[0-2]\d)\b", texto)))[:2]:
+        qs.append(f"{marca} {anio}")
+    for nombre in dict.fromkeys(re.findall(r"\b([A-ZÁÉÍÓÚÑ][a-záéíóúñ]+(?:\s+(?:de\s+)?[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+)+)", texto)):
+        if marca.lower() not in nombre.lower() and nombre.split()[0] not in ("En", "El", "La", "Los", "Las", "Hoy", "Pero", "Y", "Para"):
+            qs.append(f"{nombre} {marca}")
+            break
+    if re.search(r"m[ée]xic", texto, re.I):
+        qs.append(f"{marca} México")
+    qs.append(generales[(n - 1) % len(generales)])
+    return list(dict.fromkeys(qs))[:5]
+
+
+def buscar_material(tema: dict, g: dict, destino: Path | None = None, con_stock: bool = True) -> dict:
+    """🗄️ Inés: fotos de TODOS lados (Google Imágenes primero; Wikimedia solo si de verdad es de la marca) y, si
+    con_stock, videos cortos de Pexels. Las fotos se bajan y se revisan aquí (van dentro del paquete a tu compu)."""
     from concurrent.futures import ThreadPoolExecutor
     if _demo():
         return {"fotos": [], "videos": [], "lista": []}
@@ -648,10 +674,10 @@ def buscar_material(tema: dict, g: dict, destino: Path | None = None) -> dict:
     fl = _fuentes_libres()
     trabajos = []
     for n, e in enumerate(b["escenas"][:len(g["escenas"])], 1):
-        for q in e["commons"][:3]:
+        for q in _consultas_escena(tema["marca"], g["escenas"][n - 1], n, generales):
             trabajos.append(("web", q, n))
         trabajos.append(("commons", e["commons"][0] if e["commons"] else tema["marca"], n))
-        if (CANAL_DIR / ".pexels_key").exists():
+        if con_stock and (CANAL_DIR / ".pexels_key").exists():
             for q in e["videos"][:2]:
                 trabajos.append(("pexels", q, n))
 
@@ -677,12 +703,22 @@ def buscar_material(tema: dict, g: dict, destino: Path | None = None) -> dict:
         candidatos.append({**x, "id": f"{pref}{len(candidatos) + 1}", "escena": n})
     if not candidatos:
         return {"fotos": [], "videos": [], "lista": []}
-    # se escogen solas (sin gastar Claude): hasta 3 fotos y 1 video por escena, las más grandes primero
+    # se escogen solas (sin gastar Claude): primero Google con la marca en el título o la página, luego lo demás;
+    # de Wikimedia solo lo que trae la marca en el nombre (lo demás salía tipo «Fire Door Keep Closed»)
+    marca_n = _norm(tema["marca"])
+    pegada = re.sub(r"[^a-z0-9]", "", marca_n)
+
+    def de_la_marca(c: dict) -> bool:
+        lugar = re.sub(r"[^a-z0-9]", "", ((c.get("pagina") or "") + (c.get("url") or "")).lower())
+        return bool(marca_n) and (marca_n in _norm(c.get("titulo") or "") or (len(pegada) > 3 and pegada in lugar))
+
+    candidatos = [c for c in candidatos if c["fuente"] != "Wikimedia Commons" or de_la_marca(c)]
     el = {"elegidos": []}
     cuenta = {}
-    for c in sorted(candidatos, key=lambda c: (c["escena"], c["fuente"] == "Pexels", -(int(c.get("ancho") or 0)))):
+    for c in sorted(candidatos, key=lambda c: (c["escena"], c["fuente"] == "Pexels", not de_la_marca(c),
+                                               c["fuente"] == "Wikimedia Commons", -(int(c.get("ancho") or 0)))):
         clave = (c["escena"], c["fuente"] == "Pexels")
-        if cuenta.get(clave, 0) >= (1 if c["fuente"] == "Pexels" else 3):
+        if cuenta.get(clave, 0) >= (1 if c["fuente"] == "Pexels" else FOTOS_POR_ESCENA):
             continue
         cuenta[clave] = cuenta.get(clave, 0) + 1
         el["elegidos"].append({"id": c["id"], "nombre": f"{_slug(tema['marca'], 16)}-{c['escena']}-{c['id'].lower()}",

@@ -363,8 +363,8 @@ def paso_material(cid: str, c: dict) -> None:
     if (carpeta(cid) / "material.json").exists():
         return
     g = _leer(carpeta(cid) / "guion.json", {})
-    _bitacora(cid, "Buscando fotos de la marca (sin gastar Claude)")
-    m = fb.buscar_material({"marca": c["marca"]}, g, carpeta(cid))
+    _bitacora(cid, "Buscando fotos de la marca en Google (sin gastar Claude)")
+    m = fb.buscar_material({"marca": c["marca"]}, g, carpeta(cid), con_stock=False)  # nada de bancos de stock
     fotos = [x for x in m.get("lista") or [] if not x.get("video") and (carpeta(cid) / x["archivo"]).exists()]
     _escribir(carpeta(cid) / "material.json", {"fotos": fotos})
     _bitacora(cid, f"{len(fotos)} fotos listas" + ("" if fotos else " (el video usará fondos oscuros con texto)"))
@@ -388,11 +388,29 @@ def _fotos_por_escena(cid: str, n: int) -> list[list[str]]:
     return por
 
 
+def _fuente_corta(url: str) -> str:
+    """«https://www.forbes.com.mx/…» → «FORBES»; «en.wikipedia.org» → «WIKIPEDIA» (la etiqueta del recorte)."""
+    dominio = re.sub(r"^www\.", "", (url.split("/") + ["", "", ""])[2].lower())
+    partes = [x for x in dominio.split(".") if x not in ("com", "org", "net", "mx", "es", "gob", "edu", "co", "uk", "en", "m", "amp")]
+    return (partes[0] if partes else dominio).upper()[:20]
+
+
+def _citas_escena(esc: dict, hechos: dict) -> list:
+    """Por cada frase, la cita REAL de su primer hecho (para el recorte de artículo subrayado del estilo noir)."""
+    out = []
+    for f in esc.get("frases") or []:
+        h = next((hechos[x] for x in f.get("hechos") or [] if x in hechos and len(hechos[x].get("cita") or "") > 15), None)
+        out.append({"texto": h["cita"].strip(), "fuente": _fuente_corta(h.get("url") or ""),
+                    "titulo": (h.get("titulo_fuente") or "").strip()[:80]} if h else None)
+    return out
+
+
 def _manifiesto(cid: str, c: dict) -> tuple[list[str], dict]:
-    """El paquete para tu compu: audios con sus tiempos, fotos y el guion (estilo noir del kit de animación)."""
+    """El paquete para tu compu: audios con sus tiempos, fotos, las citas de las fuentes y el guion (estilo noir)."""
     g = _leer(carpeta(cid) / "guion.json", {})
     escenas = g.get("escenas") or []
     por = _fotos_por_escena(cid, len(escenas))
+    hechos = {h.get("id"): h for h in _leer(carpeta(cid) / "investigacion.json", {}).get("hechos") or [] if h.get("id")}
     entradas, mapa = [], {}
 
     def poner(origen: Path, relativa: str) -> str:
@@ -409,7 +427,7 @@ def _manifiesto(cid: str, c: dict) -> tuple[list[str], dict]:
         esc_m.append({"audio": audio, "narracion": _texto_escena(esc), "momento": "gancho" if i == 1 else "cierre" if i == len(escenas) else "desarrollo",
                       "visual": "imagen", "texto": esc.get("capitulo") or esc.get("titulo", ""), "fotos": fotos,
                       "frases": [len(f["texto"].split()) for f in esc.get("frases") or []],
-                      "texto_pantalla": esc.get("texto_pantalla") or []})
+                      "texto_pantalla": esc.get("texto_pantalla") or [], "citas": _citas_escena(esc, hechos)})
     sfx = config.BASE / "estilo" / "sfx"
     for f in sorted(sfx.glob("*")) if sfx.exists() else []:
         poner(f, f"estilo/sfx/{f.name}")

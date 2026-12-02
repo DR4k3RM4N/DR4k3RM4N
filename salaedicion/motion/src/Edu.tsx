@@ -10,16 +10,25 @@ import { loadFont as cargarMontserrat } from "@remotion/google-fonts/Montserrat"
 import { loadFont as cargarLuckiest } from "@remotion/google-fonts/LuckiestGuy";
 import { loadFont as cargarAnton } from "@remotion/google-fonts/Anton";
 import { loadFont as cargarMarker } from "@remotion/google-fonts/PermanentMarker";
+import { loadFont as cargarArchivo } from "@remotion/google-fonts/ArchivoBlack";
+import { loadFont as cargarMaquina } from "@remotion/google-fonts/SpecialElite";
+import { loadFont as cargarSerif } from "@remotion/google-fonts/LibreBaskerville";
 
 const { fontFamily: MONT } = cargarMontserrat("normal", { weights: ["600", "800", "900"], subsets: ["latin", "latin-ext"] });
 const { fontFamily: LUCK } = cargarLuckiest("normal", { weights: ["400"], subsets: ["latin", "latin-ext"] });
 const { fontFamily: ANTON } = cargarAnton("normal", { weights: ["400"], subsets: ["latin", "latin-ext"] });
 const { fontFamily: MARKER } = cargarMarker("normal", { weights: ["400"], subsets: ["latin"] });
+// 🕵️ estilo documental de ¿Quién MATÓ a…?: cifras gordas, máquina de escribir y letra de periódico
+const { fontFamily: ARCHIVO } = cargarArchivo("normal", { weights: ["400"], subsets: ["latin", "latin-ext"] });
+const { fontFamily: MAQUINA } = cargarMaquina("normal", { weights: ["400"], subsets: ["latin", "latin-ext"] });
+const { fontFamily: SERIF } = cargarSerif("normal", { weights: ["400", "700"], subsets: ["latin", "latin-ext"] });
 
 // ---------- lo que recibe (edu.json) ----------
 export type Palabra = { w: string; t: number; d: number }; // t relativo al inicio de SU escena
 export type Fondo = {
-  tipo: "imagen" | "video" | "color" | "degradado" | "aurora" | "papel"; // papel: hoja de cuaderno café con textura // aurora: fondo oscuro con manchas de color que se mueven
+  tipo: "imagen" | "video" | "color" | "degradado" | "aurora" | "papel" // papel: hoja de cuaderno café con textura // aurora: fondo oscuro con manchas de color que se mueven
+    | "estudio" | "sala" | "marca" | "rayos"; // 🕵️ estudio: gris claro con rayos de luz · sala: guinda oscuro · marca: color con el nombre repetido · rayos: luz radial
+  texto?: string; // marca: el nombre que se repite de fondo
   archivo?: string; // imagen o video (ruta dentro de la mesa)
   desde?: number; // video: segundo donde empieza
   movimiento?: "acercar" | "alejar" | "izquierda" | "derecha" | "fijo";
@@ -32,7 +41,13 @@ export type Mensaje = { de: "ellos" | "yo"; texto: string };
 export type Capa = {
   tipo: "texto" | "titulo_seccion" | "dato" | "celular" | "chat" | "resena" | "lista" | "comparativa" | "alerta" |
     "sello" | "flecha" | "circulo" | "imagen" | "mascota" | "emoji" | "zoom_golpe" | "sacudida" | "destello" | "cintillo" |
-    "nota" | "raya" | "pantalla";
+    "nota" | "raya" | "pantalla" |
+    // 🕵️ documental: fondo por tramo, foto recortada, cifra gorda, artículo subrayado, etiqueta, titular, cinta amarilla,
+    // cortinilla de capítulo, tache rojo, gráfica que sube/baja y movimiento lento de cámara
+    "fondo" | "recorte" | "cifra" | "articulo" | "etiqueta" | "titular" | "cinta" | "capitulo" | "tachar" | "grafica" | "camara";
+  fondo?: Fondo; // capa «fondo»: el fondo de ese tramo (entra de corte o con barrido)
+  etiqueta?: string; // cifra: etiqueta roja junto al número («AL AÑO»)
+  contar?: boolean; // cifra: false = el número sale fijo (años)
   desde: number; // segundos desde el inicio de la escena
   hasta?: number; // segundos desde el inicio de la escena (por defecto: fin de la escena)
   texto?: string; textos?: string[]; titulo?: string;
@@ -98,6 +113,53 @@ const FondoEscena: React.FC<{ fondo?: Fondo; dur: number; acento: string }> = ({
   const dx = mov === "izquierda" ? 40 - 80 * p : mov === "derecha" ? -40 + 80 * p : 0;
   const capaOscura = fo.oscurecer ? <AbsoluteFill style={{ background: `rgba(0,0,0,${Math.min(0.85, fo.oscurecer)})` }} /> : null;
   if (fo.tipo === "color") return <AbsoluteFill style={{ background: fo.color || "#111" }} />;
+  if (fo.tipo === "estudio") {  // 🕵️ gris claro con franjas de luz en diagonal que se mueven despacio
+    return (
+      <AbsoluteFill style={{ background: "linear-gradient(160deg, #f2f2f4 0%, #d6d6db 55%, #b9b9c1 100%)", overflow: "hidden" }}>
+        <AbsoluteFill style={{ transform: `translateX(${-160 + 26 * (f / fps)}px) rotate(-20deg) scale(1.7)`,
+          background: "repeating-linear-gradient(90deg, rgba(255,255,255,0) 0px, rgba(255,255,255,.55) 70px, rgba(255,255,255,0) 150px," +
+            " rgba(0,0,0,0) 260px, rgba(0,0,0,.06) 300px, rgba(0,0,0,0) 340px, rgba(255,255,255,0) 420px)" }} />
+        <AbsoluteFill style={{ boxShadow: "inset 0 0 260px rgba(0,0,0,.30)" }} />
+        {capaOscura}
+      </AbsoluteFill>
+    );
+  }
+  if (fo.tipo === "sala") {  // 🕵️ guinda casi negro con cuadrícula tenue (las cifras y la gráfica)
+    return (
+      <AbsoluteFill style={{ background: `radial-gradient(ellipse at 50% 38%, ${fo.color || "#5b1616"} 0%, ${fo.color2 || "#230a0a"} 58%, #0a0404 100%)` }}>
+        <AbsoluteFill style={{ backgroundImage: "linear-gradient(rgba(255,255,255,.035) 2px, transparent 2px), linear-gradient(90deg, rgba(255,255,255,.035) 2px, transparent 2px)",
+          backgroundSize: "96px 96px", transform: `translateY(${(f * 0.4) % 96}px)` }} />
+        <AbsoluteFill style={{ boxShadow: "inset 0 0 300px rgba(0,0,0,.75)" }} />
+        {capaOscura}
+      </AbsoluteFill>
+    );
+  }
+  if (fo.tipo === "marca") {  // 🕵️ color fuerte con el nombre de la marca repetido en grande, muy tenue
+    const base = fo.color || "#b3121f";
+    const nombre = `${(fo.texto || "").toUpperCase()}  `.repeat(8);
+    return (
+      <AbsoluteFill style={{ background: `radial-gradient(circle at 50% 45%, ${fo.color2 || "#e2394a"} 0%, ${base} 62%, #5c0710 100%)`, overflow: "hidden" }}>
+        <div style={{ position: "absolute", left: "-30%", top: "-25%", width: "160%", transform: "rotate(-10deg)" }}>
+          {[0, 1, 2, 3, 4, 5, 6].map((r) => (
+            <div key={r} style={{ whiteSpace: "nowrap", fontFamily: ARCHIVO, fontSize: 210, lineHeight: 1.05, color: "transparent",
+              WebkitTextStroke: "3px rgba(255,255,255,.13)", transform: `translateX(${(r % 2 ? -1 : 1) * ((f * 1.2) % 600) - 300}px)` }}>{nombre}</div>
+          ))}
+        </div>
+        <AbsoluteFill style={{ boxShadow: "inset 0 0 260px rgba(40,0,5,.55)" }} />
+        {capaOscura}
+      </AbsoluteFill>
+    );
+  }
+  if (fo.tipo === "rayos") {  // 🕵️ luz radial que gira despacio (detrás de una cifra o un recorte)
+    return (
+      <AbsoluteFill style={{ background: `radial-gradient(circle at 50% 50%, #ffffff 0%, ${fo.color || "#d9d9de"} 55%, ${fo.color2 || "#a9a9b2"} 100%)`, overflow: "hidden" }}>
+        <AbsoluteFill style={{ transform: `rotate(${f * 0.25}deg) scale(2)`,
+          background: "repeating-conic-gradient(from 0deg at 50% 50%, rgba(255,255,255,0) 0deg 7deg, rgba(255,255,255,.55) 9deg 12deg, rgba(255,255,255,0) 14deg 18deg)" }} />
+        <AbsoluteFill style={{ boxShadow: "inset 0 0 240px rgba(0,0,0,.25)" }} />
+        {capaOscura}
+      </AbsoluteFill>
+    );
+  }
   if (fo.tipo === "papel") {  // 📝 papel café con grano y una luz suave (estilo «recortes y plumón»)
     return (
       <AbsoluteFill style={{ background: fo.color || "#d9c7a3" }}>
@@ -587,6 +649,18 @@ const Sello: React.FC<P> = ({ c, dur, peligro }) => {
   const { f, fps, sale } = useCapa(dur);
   const s = spring({ frame: f, fps, config: { damping: 9, stiffness: 260, mass: 0.6 } });
   const color = c.color || peligro;
+  if (c.estilo === "goma") {  // 🕵️ sello de goma gastado (CERRADO, QUIEBRA, CASO CERRADO): cae de golpe
+    const g = spring({ frame: f, fps, config: { damping: 14, stiffness: 320, mass: 0.8 } });
+    return (
+      <En x={c.x ?? 0.5} y={c.y ?? 0.5} style={{ opacity: sale }}>
+        <div style={{ border: `9px solid ${color}`, outline: `4px solid ${color}`, outlineOffset: 7, padding: "6px 44px 10px", background: "rgba(251,248,240,.93)",
+          fontFamily: ANTON, fontSize: 140 * (c.tamano || 1), lineHeight: 1.1, color, letterSpacing: 6, textTransform: "uppercase", whiteSpace: "nowrap",
+          transform: `rotate(${c.angulo ?? -9}deg) scale(${2 - g})`, opacity: Math.min(1, g * 2.5), boxShadow: "0 16px 34px rgba(0,0,0,.4)",
+          WebkitMaskImage: "repeating-linear-gradient(-32deg, #000 0px, #000 9px, rgba(0,0,0,.55) 10px, rgba(0,0,0,.55) 12px, #000 13px, #000 23px)" }}>
+          {c.texto || "CERRADO"}</div>
+      </En>
+    );
+  }
   return (
     <En x={c.x ?? 0.5} y={c.y ?? 0.5} style={{ opacity: sale }}>
       <div style={{ border: `16px solid ${color}`, borderRadius: 30, padding: "20px 60px", fontFamily: LUCK, fontSize: 170 * (c.tamano || 1),
@@ -718,7 +792,249 @@ const Raya: React.FC<P> = ({ c, dur, peligro }) => {
   );
 };
 
+// ================= 🕵️ piezas del estilo documental (¿Quién MATÓ a…?) =================
+const suave = (f: number, a: number, b: number) => interpolate(f, [a, b], [0, 1], { ...clamp, easing: Easing.out(Easing.cubic) });
+
+// el fondo de un tramo: entra de corte o con un barrido rápido desenfocado (como paneo de cámara)
+const FondoCapa: React.FC<P> = ({ c, dur, acento }) => {
+  const f = useCurrentFrame();
+  const p = c.estilo === "barrido" ? 1 - suave(f, 0, 8) : 0;
+  return (
+    <AbsoluteFill style={{ transform: `translateX(${p * 100}%)`, filter: p > 0.02 ? `blur(${Math.round(p * 22)}px)` : undefined }}>
+      <FondoEscena fondo={c.fondo} dur={dur} acento={acento} />
+    </AbsoluteFill>
+  );
+};
+
+// foto recortada con borde blanco (o en blanco y negro con borde rojo: personas) y sombra; flota tantito
+const Recorte: React.FC<P> = ({ c, dur, peligro }) => {
+  const { f, fps, sale } = useCapa(dur);
+  const { width, height } = useVideoConfig();
+  const s = spring({ frame: f, fps, config: { damping: 12, stiffness: 180, mass: 0.7 } });
+  const dir = c.lado === "izquierda" ? -1 : c.lado === "derecha" ? 1 : 0;
+  const ang = c.angulo ?? ((c.x ?? 0.5) < 0.5 ? -3 : 3);
+  const bn = c.estilo === "bn";
+  const flota = Math.sin(f / (fps * 1.5)) * 6;
+  const mueve = dir ? `translateX(${(1 - s) * dir * width * 0.7}px)` : `scale(${0.55 + 0.45 * s})`;
+  return (
+    <En x={c.x ?? 0.5} y={c.y ?? 0.55} style={{ opacity: sale * Math.min(1, s * 2.5) }}>
+      <div style={{ position: "relative", transform: `${mueve} translateY(${flota}px) rotate(${ang * (1 + (1 - s))}deg)` }}>
+        <Img src={src(c.archivo)} style={{ display: "block", height: height * (c.tamano || 0.55), maxWidth: width * 0.52, objectFit: "cover",
+          border: `${bn ? 9 : 14}px solid ${bn ? peligro : "#fff"}`, boxShadow: "0 20px 44px rgba(0,0,0,.45), 0 4px 10px rgba(0,0,0,.3)",
+          filter: bn ? "grayscale(1) contrast(1.15)" : "saturate(1.08) contrast(1.04)" }} />
+        {c.texto ? (
+          <div style={{ position: "absolute", bottom: -30, left: "50%", transform: `translateX(-50%) rotate(${-ang * 0.6}deg)`, background: "#fff",
+            color: "#111", fontFamily: ARCHIVO, fontSize: 32, padding: "8px 22px", whiteSpace: "nowrap", textTransform: "uppercase",
+            boxShadow: "0 6px 14px rgba(0,0,0,.35)", opacity: suave(f, 8, 14) }}>{c.texto}</div>
+        ) : null}
+      </div>
+    </En>
+  );
+};
+
+// cifra gorda blanca con contorno rojo y relieve; cuenta desde 0 (o sale fija si es un año) + etiqueta roja
+const Cifra: React.FC<P> = ({ c, dur, peligro }) => {
+  const { f, fps, sale } = useCapa(dur);
+  const s = spring({ frame: f, fps, config: { damping: 10, stiffness: 210, mass: 0.7 } });
+  const rojo = c.color || peligro;
+  const n = c.contar === false ? (c.numero ?? 0)
+    : interpolate(f, [0, Math.max(8, Math.min(dur - 10, 32))], [0, c.numero ?? 0], { ...clamp, easing: Easing.out(Easing.cubic) });
+  const numero = c.numero === undefined ? (c.texto || "")
+    : c.contar === false ? String(Math.round(n))
+    : n.toLocaleString("es-MX", { minimumFractionDigits: c.decimales || 0, maximumFractionDigits: c.decimales || 0 });
+  const tam = 230 * (c.tamano || 1);
+  const relieve = Array.from({ length: 10 }, (_, i) => `${i + 1}px ${i + 1}px 0 #3a0508`).join(", ");
+  const et = spring({ frame: f - 12, fps, config: { damping: 9, stiffness: 260, mass: 0.5 } });
+  return (
+    <En x={c.x ?? 0.5} y={c.y ?? 0.3} style={{ opacity: sale }}>
+      <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", transform: `scale(${1.6 - 0.6 * s})`, opacity: Math.min(1, s * 2) }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 34 }}>
+        {c.titulo ? <span style={{ fontFamily: ARCHIVO, fontSize: tam * 0.42, color: "#fff", ...contorno(4, rojo),
+          textShadow: "4px 4px 0 #3a0508, 0 14px 30px rgba(0,0,0,.4)", whiteSpace: "nowrap" }}>{c.titulo}</span> : null}
+        <span style={{ fontFamily: ARCHIVO, fontSize: tam, lineHeight: 1, color: "#fff", ...contorno(7, rojo), whiteSpace: "nowrap",
+          textShadow: `${relieve}, 0 26px 50px rgba(0,0,0,.45)` }}>{c.prefijo || ""}{numero}{c.sufijo || ""}</span>
+      </div>
+        {c.etiqueta ? (
+          <div style={{ marginTop: 18, marginRight: -10, background: rojo, color: "#fff", fontFamily: ANTON, fontSize: 52,
+            padding: "4px 22px 6px", textTransform: "uppercase", whiteSpace: "nowrap", boxShadow: "0 8px 18px rgba(0,0,0,.4)",
+            transform: `rotate(-4deg) scale(${1.5 - 0.5 * et})`, opacity: f >= 12 ? Math.min(1, et * 2) : 0 }}>{c.etiqueta}</div>
+        ) : null}
+      </div>
+    </En>
+  );
+};
+
+// recorte de artículo: la cita REAL de la fuente en letra de periódico, subrayada con marcatexto palabra por palabra
+const Articulo: React.FC<P> = ({ c, dur }) => {
+  const { f, fps, sale } = useCapa(dur);
+  const s = spring({ frame: f, fps, config: { damping: 14, stiffness: 150 } });
+  const texto = c.texto || "";
+  const ini = c.resaltar ? texto.toLowerCase().indexOf(c.resaltar.toLowerCase()) : -1;
+  const largo = c.resaltar ? c.resaltar.length : 0;
+  const marcadas = ini >= 0 ? texto.slice(ini, ini + largo).match(/\S+\s*/g) || [] : [];
+  const zoom = 1 + 0.07 * interpolate(f, [0, dur], [0, 1], clamp);
+  const ancho = 980 * (c.tamano || 1);
+  const dientes = Array.from({ length: 41 }, (_, i) => `${100 - i * 2.5}% ${i % 2 ? 100 : 97.2 - (i * 7 % 3) * 0.6}%`).join(", ");
+  let k = 0;
+  return (
+    <En x={c.x ?? 0.62} y={c.y ?? 0.5} style={{ opacity: sale }}>
+      <div style={{ position: "relative", transform: `translateY(${(1 - s) * 760}px) rotate(${(c.angulo ?? -1.5) + (1 - s) * 7}deg) scale(${zoom})`,
+        filter: "drop-shadow(0 24px 30px rgba(0,0,0,.35))" }}>
+        <div style={{ width: ancho, background: "#fbfaf5", padding: "40px 54px 74px", clipPath: `polygon(0 0, 100% 0, ${dientes})` }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 16, borderBottom: "2px solid #e4e0d6", paddingBottom: 18, marginBottom: 26 }}>
+            <div style={{ width: 46, height: 46, flex: "none", background: "#c8102e", color: "#fff", fontFamily: SERIF, fontWeight: 700, fontSize: 30,
+              display: "grid", placeItems: "center" }}>{(c.nombre || "F").slice(0, 1).toUpperCase()}</div>
+            <div style={{ fontFamily: MONT, fontWeight: 800, fontSize: 30, color: "#222", overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>
+              {c.titulo || c.nombre}</div>
+          </div>
+          <div style={{ fontFamily: SERIF, fontSize: 40 * (c.tamano || 1), lineHeight: 1.55, color: "#2b2b2b" }}>
+            {ini < 0 ? texto : <>
+              {texto.slice(0, ini)}
+              {marcadas.map((w, i) => {
+                const p = suave(f, 14 + k * 2.2, 20 + k++ * 2.2);
+                return <span key={i} style={{ backgroundImage: "linear-gradient(#ffe14d, #ffe14d)", backgroundRepeat: "no-repeat",
+                  backgroundSize: `${p * 100}% 78%`, backgroundPosition: "0 70%", color: "#111" }}>{w}</span>;
+              })}
+              {texto.slice(ini + largo)}
+            </>}
+          </div>
+        </div>
+        {c.nombre ? <div style={{ position: "absolute", left: 44, bottom: -16, background: "#111", color: "#fff", fontFamily: ARCHIVO, fontSize: 26,
+          padding: "8px 18px", letterSpacing: 1, textTransform: "uppercase", transform: "rotate(-2deg)" }}>{c.nombre}</div> : null}
+      </div>
+    </En>
+  );
+};
+
+// etiqueta chiquita pegada: roja con letra blanca, blanca con letra negra, o de cinta de papel escrita con plumón
+const Etiqueta: React.FC<P> = ({ c, dur, peligro }) => {
+  const { f, fps, sale } = useCapa(dur);
+  const s = spring({ frame: f, fps, config: { damping: 9, stiffness: 260, mass: 0.5 } });
+  const estilo = c.estilo || "roja";
+  return (
+    <En x={c.x ?? 0.5} y={c.y ?? 0.5} style={{ opacity: sale }}>
+      <div style={{ background: estilo === "roja" ? c.color || peligro : estilo === "cinta" ? "#efe3b8" : "#fff",
+        color: estilo === "roja" ? "#fff" : "#111", fontFamily: estilo === "cinta" ? MARKER : ANTON, fontSize: 58 * (c.tamano || 1),
+        padding: "6px 26px 8px", textTransform: "uppercase", whiteSpace: "nowrap", letterSpacing: 1, boxShadow: "0 8px 18px rgba(0,0,0,.35)",
+        transform: `rotate(${c.angulo ?? -4}deg) scale(${1.4 - 0.4 * s})`, opacity: Math.min(1, s * 2) }}>{c.texto}</div>
+    </En>
+  );
+};
+
+// titular: letras condensadas en cursiva, blancas con contorno rojo (o rojas con contorno blanco), palabra por palabra
+const Titular: React.FC<P> = ({ c, dur, peligro }) => {
+  const { f, fps, sale } = useCapa(dur);
+  const palabras = (c.texto || "").split(/\s+/).filter(Boolean);
+  const rojo = c.estilo === "rojo";
+  const x = c.x ?? 0.5;
+  const alinea = x < 0.4 ? "left" : x > 0.6 ? "right" : "center";
+  return (
+    <En x={x} y={c.y ?? 0.2} style={{ opacity: sale }}>
+      <div style={{ width: alinea === "center" ? 1600 : 900, textAlign: alinea, lineHeight: 1.0, transform: "skewX(-8deg)" }}>
+        {palabras.map((p, i) => {
+          const s = spring({ frame: f - i * 3, fps, config: { damping: 12, stiffness: 220, mass: 0.6 } });
+          return (
+            <span key={i} style={{ display: "inline-block", margin: "0 12px", fontFamily: ANTON, fontSize: 112 * (c.tamano || 1),
+              textTransform: "uppercase", color: rojo ? c.color || peligro : "#fff", ...contorno(8, rojo ? "#fff" : c.color || peligro),
+              textShadow: "0 8px 0 rgba(0,0,0,.35), 0 18px 40px rgba(0,0,0,.45)", opacity: Math.min(1, s * 1.6),
+              transform: `translateY(${(1 - s) * 40}px) scale(${0.7 + 0.3 * s})` }}>{p}</span>
+          );
+        })}
+      </div>
+    </En>
+  );
+};
+
+// cinta amarilla de «NO PASAR» que cruza la pantalla
+const Cinta: React.FC<P> = ({ c, dur }) => {
+  const { f, sale } = useCapa(dur);
+  const { width } = useVideoConfig();
+  const entra = 1 - suave(f, 0, 10);
+  const ang = c.angulo ?? -8;
+  const alto = 88 * (c.tamano || 1);
+  return (
+    <En x={c.x ?? 0.5} y={c.y ?? 0.5} style={{ opacity: sale }}>
+      <div style={{ width: width * 1.7, height: alto, background: "#f7d21a", display: "flex", alignItems: "center", overflow: "hidden",
+        borderTop: "5px solid #111", borderBottom: "5px solid #111", boxShadow: "0 12px 26px rgba(0,0,0,.45)",
+        transform: `rotate(${ang}deg) translateX(${entra * (ang > 0 ? -1 : 1) * width * 1.7}px)` }}>
+        <div style={{ whiteSpace: "nowrap", fontFamily: ANTON, fontSize: alto * 0.62, color: "#111", letterSpacing: 4,
+          transform: `translateX(${-((f * 3) % 700)}px)` }}>{`${c.texto || "NO PASAR"}   ·   `.repeat(16)}</div>
+      </div>
+    </En>
+  );
+};
+
+// cortinilla de capítulo: sala oscura, cinta amarilla, «CAPÍTULO 03» a máquina y el título grande
+const Capitulo: React.FC<P> = ({ c, dur, acento, acento2, peligro }) => {
+  const { f, fps, sale } = useCapa(dur);
+  const s = spring({ frame: f - 4, fps, config: { damping: 13, stiffness: 170 } });
+  const entra = 1 - suave(f, 0, 7);
+  const cinta = (y: number, angulo: number) => ({ ...c, tipo: "cinta" as const, texto: c.nombre || "NO PASAR", y, angulo, tamano: 0.8 });
+  return (
+    <AbsoluteFill style={{ opacity: sale, transform: `translateX(${entra * 100}%)`, filter: entra > 0.02 ? `blur(${Math.round(entra * 20)}px)` : undefined }}>
+      <FondoEscena fondo={{ tipo: "sala" }} dur={dur} acento={acento} />
+      <Cinta c={cinta(0.13, -5)} dur={dur} acento={acento} acento2={acento2} peligro={peligro} />
+      <Cinta c={cinta(0.88, 4)} dur={dur} acento={acento} acento2={acento2} peligro={peligro} />
+      <En y={0.5}>
+        <div style={{ textAlign: "center", transform: `scale(${0.8 + 0.2 * s})`, opacity: Math.min(1, s * 1.5), width: 1700 }}>
+          <div style={{ fontFamily: MAQUINA, fontSize: 54, color: "#e9dcbc", letterSpacing: 8 }}>{c.texto}</div>
+          <div style={{ fontFamily: ANTON, fontSize: 150, color: "#fff", lineHeight: 1.04, textTransform: "uppercase", marginTop: 10,
+            textShadow: "0 10px 30px rgba(0,0,0,.6)" }}>{c.titulo}</div>
+          <div style={{ height: 12, width: `${suave(f, 10, 24) * 60}%`, margin: "22px auto 0", background: peligro }} />
+        </div>
+      </En>
+    </AbsoluteFill>
+  );
+};
+
+// tache rojo que se dibuja encima de algo
+const Tachar: React.FC<P> = ({ c, dur, peligro }) => {
+  const { f, sale } = useCapa(dur);
+  const t = 380 * (c.tamano || 1);
+  const trazo = (a: number, d: string) => (
+    <path d={d} stroke={c.color || peligro} strokeWidth={12} strokeLinecap="round" fill="none" pathLength={1} strokeDasharray="1"
+      strokeDashoffset={1 - suave(f, a, a + 6)} />
+  );
+  return (
+    <En x={c.x} y={c.y} style={{ opacity: sale }}>
+      <svg width={t} height={t} viewBox="0 0 100 100" style={{ overflow: "visible", filter: "drop-shadow(0 6px 8px rgba(0,0,0,.45))" }}>
+        {trazo(0, "M12 14 C 40 40, 62 62, 88 86")}{trazo(5, "M87 12 C 60 38, 40 60, 13 88")}
+      </svg>
+    </En>
+  );
+};
+
+// gráfica simbólica que se dibuja: baja en rojo (caídas, cierres) o sube en blanco (crecimiento); sin ejes ni datos inventados
+const Grafica: React.FC<P> = ({ c, dur, peligro }) => {
+  const { f, sale } = useCapa(dur);
+  const baja = c.estilo !== "sube";
+  const ys = [22, 30, 25, 42, 37, 57, 51, 72, 66, 90];
+  const pts = ys.map((y, i) => [i * (100 / (ys.length - 1)), baja ? y : 100 - y]);
+  const d = pts.map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(1)} ${p[1]}`).join(" ");
+  const dibuja = suave(f, 0, Math.max(12, Math.min(42, dur - 8)));
+  const color = c.color || (baja ? peligro : "#ffffff");
+  const id = `g${Math.round((c.desde || 0) * 100)}`;
+  const fin = pts[Math.min(pts.length - 1, Math.floor(dibuja * (pts.length - 1)))];
+  return (
+    <En x={c.x ?? 0.62} y={c.y ?? 0.62} style={{ opacity: sale }}>
+      <svg width={1150 * (c.tamano || 1)} height={560 * (c.tamano || 1)} viewBox="0 0 100 100" preserveAspectRatio="none" style={{ overflow: "visible" }}>
+        <defs>
+          <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor={color} stopOpacity={0.4} /><stop offset="1" stopColor={color} stopOpacity={0} />
+          </linearGradient>
+        </defs>
+        <path d={`${d} L100 100 L0 100 Z`} fill={`url(#${id})`} opacity={dibuja * 0.9} />
+        <path d={d} fill="none" stroke={color} strokeWidth={10} vectorEffect="non-scaling-stroke" strokeLinejoin="round" strokeLinecap="round"
+          pathLength={1} strokeDasharray="1" strokeDashoffset={1 - dibuja} style={{ filter: `drop-shadow(0 0 10px ${color})` }} />
+        {dibuja > 0.05 ? <circle cx={fin[0]} cy={fin[1]} r={1.3} fill="#fff" /> : null}
+      </svg>
+    </En>
+  );
+};
+
 const PIEZAS: Record<string, React.FC<P>> = {
+  fondo: FondoCapa, recorte: Recorte, cifra: Cifra, articulo: Articulo, etiqueta: Etiqueta, titular: Titular, cinta: Cinta,
+  capitulo: Capitulo, tachar: Tachar, grafica: Grafica,
   texto: Texto, titulo_seccion: TituloSeccion, dato: Dato, celular: Celular, chat: Chat, resena: Resena, lista: Lista,
   comparativa: Comparativa, alerta: Alerta, sello: Sello, imagen: Imagen, mascota: Mascota, emoji: Emoji, flecha: Flecha,
   circulo: Circulo, cintillo: Cintillo, nota: Nota, raya: Raya, pantalla: Pantalla,
@@ -737,6 +1053,11 @@ const EscenaVideo: React.FC<{ e: Escena; dur: number; props: EduProps }> = ({ e,
     if (c.tipo === "zoom_golpe" && f >= a && f <= b) {
       const s = spring({ frame: f - a, fps, config: { damping: 12, stiffness: 240 } });
       escala *= 1 + (c.tamano ?? 0.18) * s;
+    }
+    if (c.tipo === "camara" && f >= a && f <= b) {  // 🕵️ empuje lento de cámara en el tramo (x/y = hacia dónde se mueve, -1 a 1)
+      const p = interpolate(f, [a, b], [0, 1], { ...clamp, easing: Easing.inOut(Easing.sin) });
+      escala *= 1 + (c.tamano ?? 0.06) * p;
+      sx += (c.x ?? 0) * 40 * p; sy += (c.y ?? 0) * 30 * p;
     }
     if (c.tipo === "sacudida" && f >= a && f <= b) {
       const fuerza = 16 * (c.tamano || 1) * (1 - (f - a) / Math.max(1, b - a));
