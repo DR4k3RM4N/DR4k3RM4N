@@ -121,6 +121,11 @@ fondo para llenar 16:9. Se automatizó:
   instalarla; Iván también agrega las apps de dinero que lee en las grabaciones. Bandeja → "⭐ Lista de deseos" con
   "📱 Probar ahora"/"Quitar". 🔁 Con el piloto prendido y el cel disponible, `_ciclo_deseos` prueba la siguiente
   (una a la vez, sin otros videos en producción, `DESEOS_POR_DIA`, 2 por defecto) → video → más anuncios → más deseos.
+  🚫 (dic 2026, tras videos de Brazino777/Afun/préstamos) `_app_prohibida` (nombre+promesa+paquete, y el título/app_id
+  que regresa buscador) frena casinos/apuestas/préstamos/trading en `agregar_deseos`, `_ciclo_deseos` y `_probar_deseo`:
+  quedan `descartada` con `motivo` y nunca llegan a `iniciar_proyecto`. Lista: ajuste `deseos_prohibidas`
+  (si no hay, `DESEOS_PROHIBIDAS`). `_partir_deseo` quita las notas del robot «(…Patrocinado)» y separa entradas con
+  varias apps (`;` o comas) en una por parte; si una sin paquete sigue revuelta, no se arma un `web:` con ese nombre.
 
 ## 3e. Miniaturas ilustradas (nov 2026)
 Estilo de Miguel para "Apps que sí pagan" (sus referencias: caricatura 2D vibrante, personaje expresivo con el cel,
