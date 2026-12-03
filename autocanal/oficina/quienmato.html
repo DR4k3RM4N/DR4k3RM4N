@@ -117,7 +117,7 @@
         <ol class="pasos">${c.pasos.map((p) => {
           const t = p.estado === "trabajando" && p.inicio ? dur(d.ahora - p.inicio) : p.inicio && p.fin ? dur(p.fin - p.inicio) : "";
           return `<li class="${esc(p.estado)}"><span class="ico">${ICO[p.estado] || "○"}</span><span><b>${esc(p.nombre)}</b>
-            ${p.estado === "error" ? `<small class="err">${esc(p.error)} (intento ${esc(p.intentos)} de 3${p.intentos >= 3 ? " · espera tu «Reintentar paso»" : " · se reintenta solo en 10 min"})</small>`
+            ${p.estado === "error" ? `<small class="err">${esc(p.error)} ${!p.intentos ? "(se revisa solo cada 10 min)" : `(intento ${esc(p.intentos)} de 3${p.intentos >= 3 ? " · espera tu «Reintentar paso»" : " · se reintenta solo en 10 min"})`}</small>`
               : p.detalle && p.estado !== "listo" ? `<small>${esc(p.detalle)}${p.avance ? ` · ${Math.round(p.avance * 100)} %` : ""}</small>` : ""}</span>
             <span class="t">${esc(t)}</span></li>`; }).join("")}</ol>
         <div class="fila"><button type="button" class="am" data-a="reintentar">▶ Reintentar paso</button>

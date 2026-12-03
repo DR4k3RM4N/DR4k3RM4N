@@ -474,6 +474,10 @@ def _compus_noir() -> int:
         return 0
 
 
+class Esperar(Exception):
+    """No es una falla: falta algo que llega solo (una compu prendida, la cuota de YouTube). No cuenta como intento."""
+
+
 def paso_video(cid: str, c: dict) -> None:
     import requests
     final = carpeta(cid) / "video.mp4"
@@ -481,6 +485,9 @@ def paso_video(cid: str, c: dict) -> None:
         return
     salida = carpeta(cid) / "render-salida"
     tid = c.get("tid")
+    reed = bool(c.get("reeditar")) and not DEMO  # 🔁 una reedición SIEMPRE en tu compu (el servidor no hace el estilo nuevo)
+    if reed and not tid and not _compus_noir():
+        raise Esperar("Esperando una compu prendida con el kit: la reedición no la hace el servidor (sigo sola en cuanto haya una)")
     if not tid and not c.get("servidor") and not DEMO and _compus_noir():
         entradas, m = _manifiesto(cid, c)
         shutil.rmtree(salida, ignore_errors=True)
@@ -490,6 +497,8 @@ def paso_video(cid: str, c: dict) -> None:
             "etiqueta": f"🕵️ #{c['numero']} ¿Quién MATÓ a {c['marca']}?"[:80],
             "parametros": {"manifiesto": m}, "entradas": entradas, "salida": str(salida)}).json()
         if not r.get("id"):
+            if reed:
+                raise RuntimeError(f"La sala no lo aceptó ({r.get('error')})")
             _bitacora(cid, f"La sala no lo aceptó ({r.get('error')}): lo hace el servidor")
             _poner(cid, servidor=True)
         else:
@@ -525,6 +534,11 @@ def paso_video(cid: str, c: dict) -> None:
                     requests.post(f"{SALA_URL}/interno/cancelar/{tid}", json={}, timeout=5)
                 except requests.RequestException:
                     pass
+                if reed:
+                    _poner(cid, tid=None)
+                    if sin_tomar:
+                        raise Esperar("Ninguna compu tomó la reedición: espero a que haya una libre")
+                    raise RuntimeError(motivo[:200])
                 _bitacora(cid, f"{motivo[:200]} → lo hace el servidor")
                 _poner(cid, tid=None, servidor=True)
                 break
@@ -875,6 +889,68 @@ def marcar_reedicion(cid: str) -> bool:
     return True
 
 
+def _marca_llave(m) -> str:
+    return re.sub(r"[^a-z0-9]", "", re.sub(r"\(.*?\)", "", str(m or "")).lower())
+
+
+def importar_programados_viejos() -> list[str]:
+    """🔁 Los videos que la oficina VIEJA dejó programados (más de 6 h por delante) pasan aquí para reeditarse con el
+    estilo nuevo: se aprovechan su investigación, su guion y su miniatura (no gasta plan); se rehacen voz, fotos, clips
+    y video, se sube con la MISMA fecha y se borra el viejo. Si la marca ya tiene caso aquí, no se duplica (se avisa)."""
+    from . import expedientes as ex
+    hechos = []
+    aqui = {_marca_llave(caso(c).get("marca")): c for c in estado()["casos"]}
+    for x in ex.lista():
+        t = ex.trabajo(x["id"])
+        f, prog = t.get("fabrica") or {}, t.get("programado") or {}
+        if f.get("subida") != "listo" or not f.get("url") or f.get("reeditado_en") or not prog.get("fecha"):
+            continue
+        programado = f"{prog['fecha']} {prog.get('hora') or '00:00'}"
+        h = _hora_programada(programado)
+        if not h or h - time.time() < MARGEN_REEDITAR:
+            continue
+        marca = f.get("marca") or x.get("marca") or ""
+        fab_dir = ex.carpeta(x["id"]) / "fabrica"
+        if not marca or not (fab_dir / "guion.json").exists():
+            continue
+        if _marca_llave(marca) in aqui:  # ya hay un caso de esa marca en esta oficina: no se hace otro
+            fb._poner(x["id"], reeditado_en="duplicado")
+            _bitacora(aqui[_marca_llave(marca)], f"⚠️ La oficina vieja también tiene programado «{marca}» ({programado}, {f['url']}): "
+                      "no lo dupliqué. Revisa en YouTube Studio cuál dejas.")
+            continue
+        num = str(f.get("numero") or "")
+        cid = nuevo_caso({"marca": marca, "id": f.get("tema")}, f"{int(num):03d}" if num.isdigit() else None, fab_dir)
+        mini = ex.carpeta(x["id"]) / "render" / "miniatura-A.jpg"
+        if mini.exists():
+            shutil.copyfile(mini, carpeta(cid) / "miniatura.jpg")
+        _poner(cid, reeditar={"url": f["url"], "programado": programado, "desde": time.time(), "vieja": x["id"]})
+        _bitacora(cid, f"🔁 Venía de la oficina vieja (programado {programado}): lo rehago con el estilo nuevo y clips reales, "
+                  "con la misma fecha, y borro el viejo")
+        fb._poner(x["id"], reeditado_en=cid)
+        aqui[_marca_llave(marca)] = cid
+        hechos.append(cid)
+    return hechos
+
+
+ORDEN_REEDITAR = "2026-12-03-todo-lo-programado"  # 🔁 orden de Miguel: reeditar TODO lo programado de Quién mató (una sola vez)
+
+
+def _orden_reeditar() -> None:
+    e = estado()
+    if DEMO or e.get("orden_reeditar") == ORDEN_REEDITAR:
+        return
+    e["orden_reeditar"] = ORDEN_REEDITAR
+    e["activa"] = True  # que empiece ya
+    _guardar_estado(e)
+    try:
+        viejos = importar_programados_viejos()
+        r = accion({"accion": "reeditar_no_publicados"})
+        print(f"  · quién mató: orden de reeditar lo programado → {len(viejos)} de la oficina vieja, "
+              f"{len(r.get('reeditar') or [])} de esta", flush=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"  · quién mató: no pude dar la orden de reeditar: {exc}", flush=True)
+
+
 def _borrar_viejo(cid: str) -> None:
     """Borra de YouTube la versión vieja SOLO si todavía no se publica. Si falla, el paso se reintenta (la nueva ya
     quedó guardada y no se vuelve a subir)."""
@@ -1160,7 +1236,11 @@ NECESITA_PLAN = {"investigacion", "guion"}
 
 # ---------------------------------------------------------------- el trabajador: un caso, paso por paso
 def _caso_actual() -> str | None:
-    return next((x for x in estado()["casos"] if not caso(x).get("hecho") and not caso(x).get("saltado")), None)
+    pend = [x for x in estado()["casos"] if not caso(x).get("hecho") and not caso(x).get("saltado")]
+    reed = [x for x in pend if caso(x).get("reeditar")]
+    if reed:  # 🔁 primero las reediciones, la que sale más pronto antes (para que ninguna se pase de su fecha)
+        return min(reed, key=lambda x: _hora_programada((caso(x).get("reeditar") or {}).get("programado")) or 9e12)
+    return pend[0] if pend else None
 
 
 def _trabajar() -> None:
@@ -1197,11 +1277,14 @@ def _trabajar() -> None:
                 if clave == "video" and not caso(cid).get("servidor"):
                     _poner(cid, estilo_video=ESTILO_VIDEO)  # hecho en tu compu con el estilo de hoy: no hace falta reeditarlo
             except Exception as exc:  # noqa: BLE001 — se anota y se reintenta
-                if clave == "youtube" and re.search(r"quota|cuota", str(exc), re.I):
-                    # 📈 se acabó la cuota diaria de YouTube (≈6 subidas): no cuenta como intento, sigue solo cuando se renueve
-                    if "cuota" not in str(p.get("error") or ""):
-                        _bitacora(cid, "⏳ Se acabó la cuota de subidas de YouTube de hoy: lo subo solo cuando se renueve (sin que hagas nada)")
-                    _paso(cid, clave, "error", error="Se acabó la cuota de YouTube de hoy; reintento solo cada 10 min", intentos=0)
+                espera = (str(exc) if isinstance(exc, Esperar) else
+                          # 📈 se acabó la cuota diaria de YouTube (≈6 subidas): sigue solo cuando se renueve
+                          "Se acabó la cuota de subidas de YouTube de hoy: lo subo solo cuando se renueve (sin que hagas nada)"
+                          if clave == "youtube" and re.search(r"quota|cuota", str(exc), re.I) else None)
+                if espera:  # no cuenta como intento: se revisa solo cada 10 min
+                    if (p.get("error") or "") != espera:
+                        _bitacora(cid, f"⏳ {espera}")
+                    _paso(cid, clave, "error", error=espera, intentos=0)
                     return
                 n = (p.get("intentos") or 0) + 1
                 _paso(cid, clave, "error", error=str(exc)[:300], intentos=n)
@@ -1229,6 +1312,7 @@ def iniciar() -> None:
         time.sleep(15)
         _migrar_viejos()
         _limpiar_marcas()
+        _orden_reeditar()
         while True:
             try:  # 🖼️ las miniaturas que no se subieron (se revisan cada vuelta; reintenta c/6 h las que fallan)
                 poner_miniaturas_faltantes()
