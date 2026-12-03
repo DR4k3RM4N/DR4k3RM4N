@@ -383,7 +383,7 @@ def guardar_grabacion(origen: Path) -> dict:
     """Tu grabación (la del navegador) → grabacion.wav completa + muestra.wav: ~15 s limpios, sin silencios largos,
     a volumen parejo (es lo que Chatterbox escucha para copiar tu voz). Luego hace solita el audio de prueba."""
     MI_VOZ.mkdir(parents=True, exist_ok=True)
-    completa, muestra = MI_VOZ / "grabacion.wav", MI_VOZ / "muestra.wav"
+    completa = MI_VOZ / "grabacion.wav"
     try:
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(origen), "-ac", "1", "-ar", "24000",
                         "-af", "highpass=f=70,loudnorm=I=-18:TP=-2", str(completa)], check=True, timeout=300)
@@ -394,16 +394,45 @@ def guardar_grabacion(origen: Path) -> dict:
     dur = _duracion(completa)
     if dur < 25:
         return {"error": f"La grabación quedó de {dur:.0f} s: lee los párrafos completos (mínimo 30 segundos)."}
-    limpio = "silenceremove=start_periods=1:start_threshold=-42dB:stop_periods=-1:stop_duration=0.5:stop_threshold=-42dB"
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", "2", "-i", str(completa), "-af", limpio, "-t", "15",
-                    "-ac", "1", "-ar", "24000", str(muestra)], check=True, timeout=300)
-    if _duracion(muestra) < 8:
+    if not _hacer_muestra():
         return {"error": "Casi no se oye tu voz en la grabación: revisa que el micrófono sea el bueno y graba otra vez."}
     for f in MI_VOZ.glob("prueba*.mp3"):
         f.unlink(missing_ok=True)
     _poner_mi_voz(activa=False, error=None, grabada_en=time.time(), duracion=round(dur))
     probar_mi_voz()
     return {"ok": True, "duracion": round(dur)}
+
+
+LIMPIEZA_MUESTRA = 2  # súbele si cambia cómo se limpia: la muestra se rehace sola desde tu grabación
+
+
+def _hacer_muestra() -> bool:
+    """🧽 De tu grabación completa → muestra.wav: sin ruido de fondo (zumbido, ventilador, calle), sin silencios
+    largos, ~15 s. Lo que tenga de ruido la muestra, el clonador lo copia; por eso se limpia aquí primero."""
+    completa, muestra = MI_VOZ / "grabacion.wav", MI_VOZ / "muestra.wav"
+    filtro = ("highpass=f=80,lowpass=f=11000,afftdn=nr=14:nf=-32:tn=1,"
+              "silenceremove=start_periods=1:start_threshold=-42dB:stop_periods=-1:stop_duration=0.5:stop_threshold=-42dB,"
+              "loudnorm=I=-18:TP=-2")
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", "2", "-i", str(completa), "-af", filtro, "-t", "15",
+                    "-ac", "1", "-ar", "24000", str(muestra)], check=True, timeout=300)
+    if _duracion(muestra) < 8:
+        return False
+    _poner_mi_voz(limpieza=LIMPIEZA_MUESTRA)
+    return True
+
+
+def _limpiar_muestra_vieja() -> None:
+    """Las grabaciones de antes de la limpieza: se rehace la muestra, la prueba y lo narrado con tu voz (solo una vez)."""
+    v = estado().get("mi_voz") or {}
+    if not (MI_VOZ / "grabacion.wav").exists() or (v.get("limpieza") or 0) >= LIMPIEZA_MUESTRA:
+        return
+    if not _hacer_muestra():
+        return
+    for cid in estado()["casos"]:
+        if caso(cid).get("voz_de") == "miguel":
+            _poner(cid, voz_de="miguel-con-ruido")  # pasar_a_mi_voz lo vuelve a narrar ya limpio
+    print("  · quién mató: tu muestra de voz quedó limpia; rehago la prueba", flush=True)
+    probar_mi_voz()
 
 
 def _texto_prueba() -> str:
@@ -1576,6 +1605,10 @@ def iniciar() -> None:
         _migrar_viejos()
         _limpiar_marcas()
         _orden_reeditar()
+        try:
+            _limpiar_muestra_vieja()
+        except Exception as exc:  # noqa: BLE001
+            print(f"  · quién mató (limpiar tu voz): {exc}", flush=True)
         while True:
             try:  # 🖼️ las miniaturas que no se subieron (se revisan cada vuelta; reintenta c/6 h las que fallan)
                 poner_miniaturas_faltantes()
