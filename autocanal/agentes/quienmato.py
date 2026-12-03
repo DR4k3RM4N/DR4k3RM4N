@@ -531,6 +531,8 @@ def _texto_calidad(q: dict | None) -> str:
 def _voz_compu(textos: list[dict], salida: Path, etiqueta: str, avance=None, al_mandar=None, seguir=None) -> dict:
     """Manda los textos a tu compu con tarjeta NVIDIA (trabajo «voz_clon» de la sala) y espera los .mp3."""
     import requests
+    if seguir and _voz_detenida():  # ⏸ la voz de un caso no se manda con la oficina o «expedientes» en pausa
+        raise Esperar(f"⏸ En pausa: {_voz_detenida()}")
     if not _compus("voz_clon"):
         raise Esperar("Esperando tu compu con tarjeta NVIDIA prendida para narrar con tu voz (sigo sola en cuanto esté)")
     shutil.rmtree(salida, ignore_errors=True)
@@ -563,12 +565,12 @@ def _voz_compu(textos: list[dict], salida: Path, etiqueta: str, avance=None, al_
         sin_tomar = est == "en_cola" and time.time() - desde > 600
         if al_mandar and (estado().get("mi_voz") or {}).get("tid") != tid:
             raise InterruptedError("Se pidió otra prueba")
-        if seguir and not seguir():  # 🛑 apagaste tu voz clonada: se cancela en tu compu y se libera la tarjeta
+        if seguir and (not seguir() or _voz_detenida()):  # 🛑 voz apagada u oficina en pausa: se cancela y se libera la tarjeta
             try:
                 requests.post(f"{SALA_URL}/interno/cancelar/{tid}", json={}, timeout=5)
             except requests.RequestException:
                 pass
-            raise Esperar("Tu voz clonada está apagada: este caso espera")
+            raise Esperar(f"⏸ En pausa: {_voz_detenida() or 'tu voz está apagada'}")
         if est in ("error", "cancelado") or sin_tomar or time.time() - mov > 3600:
             if est not in ("error", "cancelado"):
                 try:
@@ -579,6 +581,60 @@ def _voz_compu(textos: list[dict], salida: Path, etiqueta: str, avance=None, al_
                 raise Esperar("Ninguna compu tomó la voz: espero a que tu compu con tarjeta esté libre")
             raise RuntimeError(f"La voz falló en tu compu: {e.get('error') or 'no avanzó en 1 hora'}"[:300])
         time.sleep(10)
+
+
+def _voz_detenida() -> str | None:
+    """Por qué la voz clonada de los casos NO debe correr ahorita (None = sí puede)."""
+    if not voz_activa():
+        return "tu voz está apagada"
+    if estado().get("activa") is False:
+        return "la oficina está apagada"
+    try:
+        from . import director
+        d = director.estado()
+        if d.get("pausa") or "expedientes" in (d.get("pausadas") or []):
+            return "«¿Quién MATÓ a…?» está en pausa"
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def _limpiar_voces_huerfanas() -> int:
+    """🛑 Con la voz apagada o la oficina en pausa, cancela en la sala los «voz_clon» que sigan vivos (aunque el hilo que
+    los esperaba haya muerto en un reinicio) y deja en «pendiente» la voz de los casos que se quedaron en «trabajando».
+    No vuelve a mandar nada: todo queda en pausa hasta que Miguel diga."""
+    motivo = _voz_detenida()
+    if DEMO or not motivo:
+        return 0
+    import requests
+    v = estado().get("mi_voz") or {}
+    prueba = v.get("tid") if v.get("probando") else None  # la prueba que pediste con el botón se respeta
+    n = 0
+    try:
+        vivos = requests.get(f"{SALA_URL}/interno/trabajos", timeout=8, params={
+            "tipo": "voz_clon", "origen": "expedientes", "estado": "en_cola,asignado,trabajando"}).json()["trabajos"]
+        for t in vivos:
+            if t.get("id") and t["id"] != prueba:
+                requests.post(f"{SALA_URL}/interno/cancelar/{t['id']}", json={}, timeout=5)
+                n += 1
+    except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
+        if voz_activa():  # sala sin la lista nueva: solo se cancela todo si tu voz está apagada
+            print(f"  · quién mató (voces huérfanas): {exc}", flush=True)
+            return 0
+        try:
+            n = requests.post(f"{SALA_URL}/interno/cancelar_tipo/voz_clon", json={}, timeout=8).json().get("cancelados") or 0
+        except (requests.RequestException, ValueError) as exc2:
+            print(f"  · quién mató (voces huérfanas): {exc2}", flush=True)
+            return 0
+    if n:
+        print(f"  · quién mató: cancelé {n} narración(es) con la voz clonada ({motivo})", flush=True)
+    h = _hilo.get("trabajo")
+    if not (h and h.is_alive()):  # nadie está narrando ahorita: lo que dice «trabajando» se quedó huérfano
+        for cid in estado()["casos"]:
+            if ((caso(cid).get("pasos") or {}).get("voz") or {}).get("estado") == "trabajando":
+                _paso(cid, "voz", "pendiente", detalle=f"⏸ En pausa: {motivo}", avance=0, error=None)
+                _bitacora(cid, f"⏸ La voz se quedó a medias y la paré: {motivo}")
+    return n
 
 
 def _guardar_voz_vieja(cid: str) -> None:
@@ -1487,6 +1543,7 @@ def _orden_pausa_clon() -> None:
         except requests.RequestException:
             pass
     print("  · quién mató: orden de Miguel → voz clonada apagada y oficina en pausa", flush=True)
+    _limpiar_voces_huerfanas()  # y lo que haya quedado vivo en la sala, también
 
 
 def _orden_grabo() -> None:
@@ -1882,6 +1939,11 @@ def iniciar() -> None:
 
     def ciclo():
         time.sleep(15)
+        try:  # 🛑 al arrancar: la voz clonada que un reinicio dejó huérfana en tu compu se cancela ya
+            _hilo["voces_huerfanas"] = time.time()
+            _limpiar_voces_huerfanas()
+        except Exception as exc:  # noqa: BLE001
+            print(f"  · quién mató (voces huérfanas): {exc}", flush=True)
         _migrar_viejos()
         _limpiar_marcas()
         _orden_pausa_clon()
@@ -1893,18 +1955,19 @@ def iniciar() -> None:
         except Exception as exc:  # noqa: BLE001
             print(f"  · quién mató (limpiar tu voz): {exc}", flush=True)
         while True:
+            if time.time() - _hilo.get("voces_huerfanas", 0) > 60:  # 🛑 voz apagada / oficina en pausa: nada vivo en la sala
+                _hilo["voces_huerfanas"] = time.time()
+                try:
+                    _limpiar_voces_huerfanas()
+                except Exception as exc:  # noqa: BLE001
+                    print(f"  · quién mató (voces huérfanas): {exc}", flush=True)
             try:  # 🖼️ las miniaturas que no se subieron (se revisan cada vuelta; reintenta c/6 h las que fallan)
                 poner_miniaturas_faltantes()
             except Exception as exc:  # noqa: BLE001
                 print(f"  · quién mató (miniaturas): {exc}", flush=True)
             if time.time() - _hilo.get("mi_voz_revision", 0) > 600:  # 🎙️ lo que falte pasar a tu voz
                 _hilo["mi_voz_revision"] = time.time()
-                try:
-                    if not voz_activa():  # 🛑 voz clonada apagada: nada de narrar en tu tarjeta (ni lo que quedó en fila)
-                        import requests
-                        n = requests.post(f"{SALA_URL}/interno/cancelar_tipo/voz_clon", json={}, timeout=8).json().get("cancelados")
-                        if n:
-                            print(f"  · quién mató: cancelé {n} narración(es) con la voz clonada que seguían en tu compu", flush=True)
+                try:  # (lo que quedó en la sala con la voz apagada lo cancela _limpiar_voces_huerfanas, arriba)
                     pasar_a_mi_voz()
                 except Exception as exc:  # noqa: BLE001
                     print(f"  · quién mató (tu voz): {exc}", flush=True)
@@ -1925,6 +1988,8 @@ def accion(d: dict) -> dict:
         e = estado()
         e["activa"] = a == "prender"
         _guardar_estado(e)
+        if a == "pausar":  # ⏸ la voz que iba en tu compu también se para (sin esperar al ciclo)
+            threading.Thread(target=_limpiar_voces_huerfanas, daemon=True).start()
     elif a == "reintentar" and cid:  # vuelve a intentar el paso que falló, ya (sin esperar)
         c = caso(cid)
         for clave, _ in PASOS:
