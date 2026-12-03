@@ -67,6 +67,9 @@
   @keyframes parpadeo { 50% { opacity: 0; } }
   @media (prefers-reduced-motion: reduce) { .grabando::before { animation: none; } }
   audio { width: 100%; }
+  .versiones { display: flex; flex-direction: column; gap: 8px; }
+  .version { background: var(--panel2); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+  .version.elegida { outline: 1px solid var(--verde); }
   @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } }
 </style>
 </head>
@@ -168,6 +171,12 @@
       <input type="file" id="voz-archivo" accept="audio/*,.m4a,.webm,.ogg,.wav,.mp3"></label>`;
     const compu = d.compus_voz > 0 ? `<span class="chip ok">✔ Tu compu con tarjeta NVIDIA está lista</span>`
       : `<span class="chip no">✖ Prende tu compu con tarjeta NVIDIA (la que edita) para hacer tu voz</span>`;
+    const vers = v.versiones || [];
+    const lista = (activa) => vers.length ? `<div class="versiones">${vers.map((x) => `<div class="version${activa && (v.elegida || "b") === x.id ? " elegida" : ""}">
+        <b>${esc(x.nombre)}${activa && (v.elegida || "b") === x.id ? " · la que usas" : ""}</b>
+        <audio controls preload="none" src="/quienmato-archivo/mi_voz/prueba_${esc(x.id)}.mp3?v=${esc(v.prueba_en || "")}"></audio>
+        ${activa && (v.elegida || "b") === x.id ? "" : `<button type="button" class="${activa ? "" : "am"}" data-v="voz_usar" data-version="${esc(x.id)}">✅ Usar esta</button>`}</div>`).join("")}</div>`
+      : `<audio controls preload="none" src="/quienmato-archivo/mi_voz/prueba.mp3?v=${esc(v.prueba_en || "")}"></audio>`;
     let h = avisoVoz ? `<p class="aviso">${esc(avisoVoz)}</p>` : "";
     if (!v.grabada || regrabando) {
       h += `<p class="pista">Lee estos 4 párrafos en voz alta (~2 min), tranquilo y con tu tono de siempre, en un cuarto sin eco ni ruido. Con eso tu compu aprende tu voz y narra los videos de ¿Quién MATÓ a…?</p>
@@ -178,15 +187,15 @@
         ${d.ahora - (v.probando_desde || d.ahora) > 300 ? `<div class="fila"><button type="button" data-v="voz_prueba">🔁 Se atoró: volver a intentar</button></div>` : ""}`;
     } else if (v.activa) {
       h += `<p>✅ <b>Los videos ya salen con TU voz.</b> Los que no se han publicado se rehacen con ella (los programados, con la misma fecha).</p>
-        ${v.prueba ? `<audio controls preload="none" src="/quienmato-archivo/mi_voz/prueba.mp3?v=${esc(v.prueba_en || "")}"></audio>` : ""}${compu}
-        <div class="fila"><button type="button" data-v="voz_no_usar">↩︎ Volver a la voz de Jorge</button><button type="button" data-v="regrabar">🎙️ Grabar otra vez</button></div>`;
+        ${v.prueba ? lista(true) : ""}${compu}
+        <div class="fila"><button type="button" data-v="voz_prueba">🔁 Otra prueba</button><button type="button" data-v="voz_no_usar">↩︎ Volver a la voz de Jorge</button><button type="button" data-v="regrabar">🎙️ Grabar otra vez</button></div>`;
     } else {
       h += v.error ? `<p class="aviso">⚠️ ${esc(v.error)}</p>` : "";
-      h += v.prueba ? `<p><b>Así suenas leyendo un guion:</b></p>
+      h += v.prueba ? `<p><b>Así suenas leyendo un guion${vers.length > 1 ? ` (${vers.length} versiones)` : ""}:</b></p>
           ${v.texto_prueba ? `<p class="pista">«${esc(v.texto_prueba)}»</p>` : ""}
-          <audio controls preload="none" src="/quienmato-archivo/mi_voz/prueba.mp3?v=${esc(v.prueba_en || "")}"></audio>
-          <p class="pista">¿Te gusta? Desde ahí, cada video se narra con tu voz (y los que no han salido se rehacen con ella).</p>
-          <div class="fila"><button type="button" class="am" data-v="voz_usar">✅ Usar mi voz en los videos</button>
+          ${lista(false)}
+          <p class="pista">Elige la que más te guste: desde ahí cada video se narra con tu voz (y los que no han salido se rehacen con ella).</p>
+          <div class="fila">${vers.length ? "" : `<button type="button" class="am" data-v="voz_usar">✅ Usar mi voz en los videos</button>`}
             <button type="button" data-v="voz_prueba">🔁 Otra prueba</button><button type="button" data-v="regrabar">🎙️ Grabar otra vez</button></div>`
         : `<p class="pista">Ya tengo tu grabación (${esc(v.duracion || "?")} s). Falta el audio de prueba.</p>${compu}
           <div class="fila"><button type="button" class="am" data-v="voz_prueba">🎧 Hacer audio de prueba</button><button type="button" data-v="regrabar">🎙️ Grabar otra vez</button></div>`;
@@ -249,9 +258,10 @@
     if (v === "detener") return grab && grab.rec.stop();
     if (v === "cancelar") { if (grab) { grab.rec.onstop = null; grab.rec.stream.getTracks().forEach((t) => t.stop()); clearInterval(grab.reloj); grab = null; } return pintarVoz(); }
     if (v === "regrabar") { regrabando = true; avisoVoz = ""; return pintarVoz(); }
-    if (v === "voz_usar" && !confirm("¿Usar tu voz? Los videos que no se han publicado se rehacen con ella (los programados, con la misma fecha; el viejo se borra de YouTube).")) return;
+    if (v === "voz_usar" && (d.mi_voz || {}).activa && !confirm("¿Cambiar a esta versión? Lo que no se ha publicado se rehace con ella.")) return;
+    if (v === "voz_usar" && !(d.mi_voz || {}).activa && !confirm("¿Usar tu voz? Los videos que no se han publicado se rehacen con ella (los programados, con la misma fecha; el viejo se borra de YouTube).")) return;
     b.disabled = true;
-    try { await api({ accion: v }); avisoVoz = ""; } catch (err) { avisoVoz = err.message; }
+    try { await api({ accion: v, version: b.dataset.version || "" }); avisoVoz = ""; } catch (err) { avisoVoz = err.message; }
     cargar();
   });
   async function cargar() {

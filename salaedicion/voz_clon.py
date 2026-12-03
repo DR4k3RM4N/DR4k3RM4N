@@ -11,8 +11,8 @@ import re
 import sys
 from pathlib import Path
 
-MAX_TROZO = 240  # caracteres: con trozos cortos la voz no se acelera ni se come palabras
-PAUSA = {".": 0.32, "?": 0.36, "!": 0.36, ",": 0.12, ";": 0.2, ":": 0.2}
+MAX_TROZO = 280  # caracteres por pedazo: frases juntas suenan con entonación seguida (no robótica)
+PAUSA = {".": 0.2, "?": 0.24, "!": 0.24, ",": 0.08, ";": 0.14, ":": 0.14, "…": 0.24}
 
 
 _UNI = ("cero uno dos tres cuatro cinco seis siete ocho nueve diez once doce trece catorce quince dieciséis diecisiete "
@@ -75,7 +75,25 @@ def trozos(texto: str) -> list[str]:
             f = f[corte + 1:].strip()
         if f:
             salida.append(f)
-    return salida
+    juntas = []  # 🔗 frases cortas seguidas van en el mismo pedazo para que fluya
+    for f in salida:
+        if juntas and len(juntas[-1]) + len(f) + 1 <= MAX_TROZO:
+            juntas[-1] += " " + f
+        else:
+            juntas.append(f)
+    return juntas
+
+
+def recortar(wav, sr: int):
+    """Quita el silencio del inicio y del final de cada pedazo (si no, se juntan pausas y suena lento)."""
+    fuerza = wav.abs().squeeze(0)
+    umbral = max(float(fuerza.max()) * 0.02, 1e-4)
+    voz = (fuerza > umbral).nonzero()
+    if not len(voz):
+        return wav
+    ini = max(0, int(voz[0]) - int(sr * 0.04))
+    fin = min(wav.shape[-1], int(voz[-1]) + int(sr * 0.08))
+    return wav[..., ini:fin]
 
 
 def main() -> None:
@@ -95,8 +113,9 @@ def main() -> None:
     for t in trabajos:
         partes = []
         for frase in trozos(numeros_a_palabras(t["texto"])):
-            wav = modelo.generate(frase, language_id="es", audio_prompt_path=str(muestra), exaggeration=0.5, cfg_weight=0.5)
-            wav = wav if wav.dim() == 2 else wav.unsqueeze(0)
+            wav = modelo.generate(frase, language_id="es", audio_prompt_path=str(muestra),
+                                  exaggeration=float(t.get("exageracion", 0.5)), cfg_weight=float(t.get("cfg", 0.5)))
+            wav = recortar(wav if wav.dim() == 2 else wav.unsqueeze(0), modelo.sr)
             silencio = torch.zeros(1, int(modelo.sr * PAUSA.get(frase[-1], 0.15)))
             partes += [wav.cpu(), silencio]
             hechos += 1

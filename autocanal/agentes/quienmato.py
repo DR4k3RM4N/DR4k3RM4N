@@ -337,6 +337,20 @@ PRUEBA_FIJA = ("En los noventa, esta marca estaba en todas las casas de México.
                "iba a desaparecer. ¿Qué pasó? ¿Quién la mató? Hoy te lo cuento.")
 
 
+# 🎚️ las 3 versiones de la prueba (tú eliges cuál suena mejor). exageracion = energía; cfg bajo = más suelto y rápido
+AJUSTES_VOZ = {
+    "a": {"nombre": "Natural", "exageracion": 0.5, "cfg": 0.4, "velocidad": 1.05},
+    "b": {"nombre": "Fluida", "exageracion": 0.6, "cfg": 0.3, "velocidad": 1.08},
+    "c": {"nombre": "Con más energía", "exageracion": 0.8, "cfg": 0.3, "velocidad": 1.1},
+}
+
+
+def _ajuste_voz() -> dict:
+    v = estado().get("mi_voz") or {}
+    a = AJUSTES_VOZ.get(v.get("elegida") or "b", AJUSTES_VOZ["b"])
+    return {k: a[k] for k in ("exageracion", "cfg", "velocidad")}
+
+
 def voz_activa() -> bool:
     return bool((estado().get("mi_voz") or {}).get("activa")) and (MI_VOZ / "muestra.wav").exists()
 
@@ -354,7 +368,8 @@ def _poner_mi_voz(**campos) -> dict:
 def mi_voz() -> dict:
     v = dict(estado().get("mi_voz") or {})
     v["grabada"] = (MI_VOZ / "muestra.wav").exists()
-    v["prueba"] = (MI_VOZ / "prueba.mp3").exists()
+    v["versiones"] = [{"id": k, "nombre": a["nombre"]} for k, a in AJUSTES_VOZ.items() if (MI_VOZ / f"prueba_{k}.mp3").exists()]
+    v["prueba"] = bool(v["versiones"]) or (MI_VOZ / "prueba.mp3").exists()
     v["activa"] = bool(v.get("activa")) and v["grabada"]
     return v
 
@@ -384,7 +399,8 @@ def guardar_grabacion(origen: Path) -> dict:
                     "-ac", "1", "-ar", "24000", str(muestra)], check=True, timeout=300)
     if _duracion(muestra) < 8:
         return {"error": "Casi no se oye tu voz en la grabación: revisa que el micrófono sea el bueno y graba otra vez."}
-    (MI_VOZ / "prueba.mp3").unlink(missing_ok=True)
+    for f in MI_VOZ.glob("prueba*.mp3"):
+        f.unlink(missing_ok=True)
     _poner_mi_voz(activa=False, error=None, grabada_en=time.time(), duracion=round(dur))
     probar_mi_voz()
     return {"ok": True, "duracion": round(dur)}
@@ -426,13 +442,17 @@ def probar_mi_voz() -> dict:
     def hacer():
         try:
             if DEMO:
-                _silencio(MI_VOZ / "prueba.mp3", 6)
+                for k in AJUSTES_VOZ:
+                    _silencio(MI_VOZ / f"prueba_{k}.mp3", 6)
             else:
                 salida = MI_VOZ / f"prueba-{turno}"
-                audios = _voz_compu([{"nombre": "prueba", "texto": texto}], salida, "🎙️ Prueba de tu voz",
+                trabajos = [{"nombre": f"prueba_{k}", "texto": texto, **{x: a[x] for x in ("exageracion", "cfg", "velocidad")}}
+                            for k, a in AJUSTES_VOZ.items()]
+                audios = _voz_compu(trabajos, salida, "🎙️ Prueba de tu voz (3 versiones)",
                                     lambda txt, a: mio() and _poner_mi_voz(detalle=txt, avance=a),
                                     lambda tid: _poner_mi_voz(tid=tid))
-                audios["prueba"].replace(MI_VOZ / "prueba.mp3")
+                for nombre, f in audios.items():
+                    f.replace(MI_VOZ / f"{nombre}.mp3")
                 shutil.rmtree(salida, ignore_errors=True)
             if mio():
                 _poner_mi_voz(probando=False, error=None, prueba_en=time.time(), tid=None)
@@ -546,7 +566,7 @@ def paso_voz(cid: str, c: dict) -> None:
         faltan = [(i, esc) for i, esc in enumerate(escenas, 1)
                   if not ((vdir / f"escena_{i:02d}.mp3").exists() and (vdir / f"escena_{i:02d}.palabras.json").exists())]
         if faltan:
-            textos = [{"nombre": f"escena_{i:02d}", "texto": _texto_escena(esc)} for i, esc in faltan]
+            textos = [{"nombre": f"escena_{i:02d}", "texto": _texto_escena(esc), **_ajuste_voz()} for i, esc in faltan]
             if DEMO:
                 audios = {}
                 for x in textos:
@@ -1609,9 +1629,17 @@ def accion(d: dict) -> dict:
     elif a == "voz_prueba":
         return probar_mi_voz()
     elif a == "voz_usar":
-        if not (MI_VOZ / "prueba.mp3").exists():
+        if not mi_voz()["prueba"]:
             return {"error": "Primero oye el audio de prueba."}
-        _poner_mi_voz(activa=True)
+        elegida = str(d.get("version") or "")
+        if elegida and elegida not in AJUSTES_VOZ:
+            return {"error": "¿Cuál versión?"}
+        antes = estado().get("mi_voz") or {}
+        if antes.get("activa") and elegida and elegida != antes.get("elegida"):  # cambió de versión: rehacer con la nueva
+            for cid in estado()["casos"]:
+                if caso(cid).get("voz_de") == "miguel":
+                    _poner(cid, voz_de="miguel-" + str(antes.get("elegida") or "b"))
+        _poner_mi_voz(activa=True, **({"elegida": elegida} if elegida else {}))
         hechos = pasar_a_mi_voz()
         vuelta()
         return {"ok": True, "rehacer": hechos}
@@ -1670,8 +1698,8 @@ def resumen() -> dict:
 
 
 def archivo(cid: str, nombre: str) -> Path | None:
-    if cid == "mi_voz" and nombre == "prueba.mp3":
-        p = MI_VOZ / "prueba.mp3"
+    if cid == "mi_voz" and re.fullmatch(r"prueba(_[abc])?\.mp3", nombre):
+        p = MI_VOZ / nombre
         return p if p.exists() else None
     if nombre not in ("video.mp4", "miniatura.jpg") or "/" in cid or ".." in cid:
         return None

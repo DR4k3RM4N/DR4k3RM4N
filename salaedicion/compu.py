@@ -962,7 +962,8 @@ def voz_clon(of: "Oficina", t: dict, temporal: Path, avance) -> None:
         wav, mp3 = salida / f"{x['nombre']}.wav", salida / f"{x['nombre']}.mp3"
         if not wav.exists():
             raise RuntimeError(f"No salió el audio de {x['nombre']}")
-        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(wav), "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
+        tempo = min(1.3, max(0.8, float(x.get("velocidad") or 1.0)))
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(wav), "-af", f"atempo={tempo:.3f},loudnorm=I=-16:TP=-1.5:LRA=11",
                         "-ar", "44100", "-ac", "1", "-b:a", "128k", str(mp3)], check=True, timeout=600,
                        creationflags=0x08000000 if WINDOWS else 0)
         of.subir(t["id"], mp3)
