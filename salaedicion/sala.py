@@ -373,6 +373,13 @@ class Sala(Aprendizaje, Proyectos):
             return {k: t.get(k) for k in ("id", "estado", "paso", "avance", "error", "resultado", "slot", "mov")} | {
                 "compu": c["nombre"] if c else None, "compu_id": c["id"] if c else None}
 
+    def cancelar_tipo(self, tipo: str) -> dict:
+        """Cancela TODOS los trabajos de un tipo que no han terminado (en fila o en una compu)."""
+        ids = [t["id"] for t in list(self.trabajos.values()) if t["tipo"] == tipo and t["estado"] not in ("listo", "error", "cancelado")]
+        for tid in ids:
+            self.cancelar(tid)
+        return {"ok": True, "cancelados": len(ids)}
+
     def cancelar(self, tid: str) -> dict:
         with self.lock:
             t = self.trabajos.get(tid)
@@ -885,6 +892,8 @@ def crear_servidor(sala: Sala, puerto: int) -> ThreadingHTTPServer:
             if ruta == "/interno/trabajo":
                 r = sala.crear(d)
                 return self._json(r, 400 if "error" in r else 200)
+            if ruta.startswith("/interno/cancelar_tipo/"):
+                return self._json(sala.cancelar_tipo(ruta.rsplit("/", 1)[-1]))
             if ruta.startswith("/interno/cancelar/"):
                 return self._json(sala.cancelar(ruta.rsplit("/", 1)[-1]))
             # tus compus (con su llave)

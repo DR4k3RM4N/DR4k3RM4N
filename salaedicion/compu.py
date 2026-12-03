@@ -1406,7 +1406,8 @@ def trabajar() -> None:
                           *(["expediente"] if motor_expedientes()["listo"] else []),
                           *(["edu_ia"] if datos["claude_code"] == "listo" and ESTADO_MOTION["texto"] == "listo" else []),
                           *(["edu_estilo"] if ESTADO_MOTION["texto"] == "listo" else []),  # 🐑 estilo fijo: sin Claude
-                          *(["voz_clon"] if tarjeta else []),  # 🎙️ tu voz clonada
+                          # 🎙️ voz clonada: apagada (Miguel graba su voz); SALA_VOZ_CLON=1 en el .env de la compu la vuelve a prender
+                          *(["voz_clon"] if tarjeta and os.environ.get("SALA_VOZ_CLON") == "1" else []),
                           # 📱 el robot paso a paso no necesita Claude Code aquí (lo piensa la oficina)
                           *(["probar_app"] if cel.get("serie") and (os.environ.get("ROBOT_MODO") != "claude_code"
                                                                     or datos["claude_code"] == "listo") else [])]

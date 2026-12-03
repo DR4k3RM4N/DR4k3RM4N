@@ -1900,6 +1900,11 @@ def iniciar() -> None:
             if time.time() - _hilo.get("mi_voz_revision", 0) > 600:  # 🎙️ lo que falte pasar a tu voz
                 _hilo["mi_voz_revision"] = time.time()
                 try:
+                    if not voz_activa():  # 🛑 voz clonada apagada: nada de narrar en tu tarjeta (ni lo que quedó en fila)
+                        import requests
+                        n = requests.post(f"{SALA_URL}/interno/cancelar_tipo/voz_clon", json={}, timeout=8).json().get("cancelados")
+                        if n:
+                            print(f"  · quién mató: cancelé {n} narración(es) con la voz clonada que seguían en tu compu", flush=True)
                     pasar_a_mi_voz()
                 except Exception as exc:  # noqa: BLE001
                     print(f"  · quién mató (tu voz): {exc}", flush=True)
