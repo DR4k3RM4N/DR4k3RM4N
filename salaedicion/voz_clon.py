@@ -86,10 +86,12 @@ def main() -> None:
     muestra, trabajos, salida = Path(sys.argv[1]), json.loads(Path(sys.argv[2]).read_text(encoding="utf-8")), Path(sys.argv[3])
     salida.mkdir(parents=True, exist_ok=True)
     dispositivo = "cuda" if torch.cuda.is_available() else "cpu"
-    print(f"MOTOR {dispositivo}", flush=True)
+    tarjeta = torch.cuda.get_device_name(0) if dispositivo == "cuda" else "sin tarjeta (lento)"
+    print(f"ETAPA Cargando el modelo de voz en {tarjeta} (la primera vez lo baja: ~3 GB)", flush=True)
     modelo = ChatterboxMultilingualTTS.from_pretrained(device=dispositivo)
     total = sum(len(trozos(numeros_a_palabras(t["texto"]))) for t in trabajos) or 1
     hechos = 0
+    print(f"AVANCE 0 {total}", flush=True)
     for t in trabajos:
         partes = []
         for frase in trozos(numeros_a_palabras(t["texto"])):

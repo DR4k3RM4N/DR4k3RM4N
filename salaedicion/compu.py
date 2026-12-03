@@ -903,7 +903,7 @@ def editar_edu(of: "Oficina", t: dict, temporal: Path, avance, con_claude: bool 
     log(f"Edu: edité «{t.get('etiqueta')}».")
 
 
-def _python_voz() -> Path:
+def _python_voz(avance=None) -> Path:
     """🎙️ El Python aparte del clonador de voz (Chatterbox + PyTorch con CUDA). Se instala solo la primera vez (~10 min)."""
     venv = CARPETA / "voz_venv"
     py = venv / ("Scripts/python.exe" if WINDOWS else "bin/python")
@@ -911,13 +911,18 @@ def _python_voz() -> Path:
         return py
     sin_ventana = {"creationflags": 0x08000000} if WINDOWS else {}
     log("🎙️ Instalando el clonador de voz (Chatterbox, una sola vez; tarda ~10 min)…")
+    paso = avance or (lambda *_: None)
+    paso("🎙️ Instalando el clonador (1 de 3: preparando)", 0.02)
     if not py.exists():
         subprocess.run([sys.executable.replace("pythonw", "python"), "-m", "venv", str(venv)], check=True, timeout=600, **sin_ventana)
     pip = [str(py), "-m", "pip", "install", "--disable-pip-version-check", "-q"]
     subprocess.run(pip + ["--upgrade", "pip"], check=True, timeout=600, **sin_ventana)
+    paso("🎙️ Instalando el clonador (2 de 3: PyTorch para tu tarjeta, ~2.5 GB)", 0.03)
     subprocess.run(pip + ["torch==2.6.0", "torchaudio==2.6.0", "--index-url", "https://download.pytorch.org/whl/cu124"],
                    check=True, timeout=3600, **sin_ventana)
+    paso("🎙️ Instalando el clonador (3 de 3: Chatterbox)", 0.04)
     subprocess.run(pip + ["chatterbox-tts"], check=True, timeout=3600, **sin_ventana)
+    log("🎙️ Clonador de voz instalado.")
     (venv / ".listo").write_text("1", encoding="utf-8")
     return py
 
@@ -928,19 +933,25 @@ def voz_clon(of: "Oficina", t: dict, temporal: Path, avance) -> None:
     if not textos or not t["entradas"]:
         raise RuntimeError("Faltan la muestra de voz o los textos.")
     avance("Preparando el clonador de voz", 0.02)
-    py = _python_voz()
+    py = _python_voz(avance)
     temporal.mkdir(parents=True, exist_ok=True)
     muestra = temporal / "muestra.wav"
     of.bajar(t["id"], 0, muestra)
     (temporal / "trabajos.json").write_text(json.dumps(textos, ensure_ascii=False), encoding="utf-8")
     salida = temporal / "voz"
+    entorno = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
     proceso = subprocess.Popen([str(py), str(AQUI / "voz_clon.py"), str(muestra), str(temporal / "trabajos.json"), str(salida)],
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
-                               creationflags=0x08000000 if WINDOWS else 0)
+                               env=entorno, creationflags=0x08000000 if WINDOWS else 0)
     ultimas = []
     for linea in proceso.stdout:
         linea = linea.strip()
         ultimas = (ultimas + [linea])[-12:]
+        if linea.startswith("ETAPA "):
+            log("🎙️ " + linea[6:])
+            avance("🎙️ " + linea[6:], 0.05)
+        elif linea.startswith("Traceback") or "Error" in linea[:40]:
+            log("🎙️ " + linea[:300])
         if linea.startswith("AVANCE "):
             _, hechos, total = linea.split()
             avance(f"🎙️ Narrando con tu voz ({hechos} de {total} frases)", 0.05 + 0.85 * int(hechos) / max(1, int(total)))

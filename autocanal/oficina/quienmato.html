@@ -174,7 +174,8 @@
         ${leer()}<div class="fila"><button type="button" class="am" data-v="grabar">🎙️ Grabar mi voz</button></div>${subir}`;
     } else if (v.probando) {
       h += `<p>⏳ Haciendo tu audio de prueba en tu compu…${v.avance ? ` ${Math.round(v.avance * 100)} %` : ""}</p>
-        <p class="pista">${esc(v.detalle || "La primera vez instala el clonador (~10–20 min). Las siguientes, 1–2 min.")}</p>${compu}`;
+        <p class="pista">${esc(v.detalle || "La primera vez instala el clonador (~10–20 min). Las siguientes, 1–2 min.")}</p>${compu}
+        ${d.ahora - (v.probando_desde || d.ahora) > 300 ? `<div class="fila"><button type="button" data-v="voz_prueba">🔁 Se atoró: volver a intentar</button></div>` : ""}`;
     } else if (v.activa) {
       h += `<p>✅ <b>Los videos ya salen con TU voz.</b> Los que no se han publicado se rehacen con ella (los programados, con la misma fecha).</p>
         ${v.prueba ? `<audio controls preload="none" src="/quienmato-archivo/mi_voz/prueba.mp3?v=${esc(v.prueba_en || "")}"></audio>` : ""}${compu}

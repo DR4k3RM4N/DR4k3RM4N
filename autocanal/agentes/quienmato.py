@@ -407,28 +407,46 @@ def _texto_prueba() -> str:
 def probar_mi_voz() -> dict:
     if not (MI_VOZ / "muestra.wav").exists():
         return {"error": "Primero graba tu voz."}
-    if (estado().get("mi_voz") or {}).get("probando") and time.time() - ((estado().get("mi_voz") or {}).get("probando_desde") or 0) < 5400:
+    v = estado().get("mi_voz") or {}
+    if v.get("probando") and time.time() - (v.get("probando_desde") or 0) < 300:
         return {"error": "Ya estoy haciendo el audio de prueba."}
+    if v.get("probando") and v.get("tid"):  # 🔁 la de antes se atoró: se cancela y va otra
+        import requests
+        try:
+            requests.post(f"{SALA_URL}/interno/cancelar/{v['tid']}", json={}, timeout=5)
+        except requests.RequestException:
+            pass
     texto = _texto_prueba()
-    _poner_mi_voz(probando=True, probando_desde=time.time(), error=None, texto_prueba=texto, avance=0, detalle="")
+    turno = uuid.uuid4().hex[:8]
+    _poner_mi_voz(probando=True, probando_desde=time.time(), error=None, texto_prueba=texto, avance=0, detalle="", turno=turno, tid=None)
+
+    def mio() -> bool:
+        return (estado().get("mi_voz") or {}).get("turno") == turno
 
     def hacer():
         try:
             if DEMO:
                 _silencio(MI_VOZ / "prueba.mp3", 6)
             else:
-                audios = _voz_compu([{"nombre": "prueba", "texto": texto}], MI_VOZ / "prueba-salida", "🎙️ Prueba de tu voz",
-                                    lambda txt, a: _poner_mi_voz(detalle=txt, avance=a))
+                salida = MI_VOZ / f"prueba-{turno}"
+                audios = _voz_compu([{"nombre": "prueba", "texto": texto}], salida, "🎙️ Prueba de tu voz",
+                                    lambda txt, a: mio() and _poner_mi_voz(detalle=txt, avance=a),
+                                    lambda tid: _poner_mi_voz(tid=tid))
                 audios["prueba"].replace(MI_VOZ / "prueba.mp3")
-                shutil.rmtree(MI_VOZ / "prueba-salida", ignore_errors=True)
-            _poner_mi_voz(probando=False, error=None, prueba_en=time.time())
+                shutil.rmtree(salida, ignore_errors=True)
+            if mio():
+                _poner_mi_voz(probando=False, error=None, prueba_en=time.time(), tid=None)
+        except InterruptedError:
+            shutil.rmtree(MI_VOZ / f"prueba-{turno}", ignore_errors=True)
         except Exception as exc:  # noqa: BLE001
-            _poner_mi_voz(probando=False, error=str(exc)[:300])
+            shutil.rmtree(MI_VOZ / f"prueba-{turno}", ignore_errors=True)
+            if mio():
+                _poner_mi_voz(probando=False, error=str(exc)[:300], tid=None)
     threading.Thread(target=hacer, daemon=True).start()
     return {"ok": True}
 
 
-def _voz_compu(textos: list[dict], salida: Path, etiqueta: str, avance=None) -> dict:
+def _voz_compu(textos: list[dict], salida: Path, etiqueta: str, avance=None, al_mandar=None) -> dict:
     """Manda los textos a tu compu con tarjeta NVIDIA (trabajo «voz_clon» de la sala) y espera los .mp3."""
     import requests
     if not _compus("voz_clon"):
@@ -442,6 +460,8 @@ def _voz_compu(textos: list[dict], salida: Path, etiqueta: str, avance=None) -> 
         raise RuntimeError(f"La sala no aceptó la voz ({r.get('error')})")
     tid, desde = r["id"], time.time()
     mov, visto = desde, None
+    if al_mandar:
+        al_mandar(tid)
     while True:
         try:
             e = requests.get(f"{SALA_URL}/interno/trabajo/{tid}", timeout=8).json()
@@ -459,6 +479,8 @@ def _voz_compu(textos: list[dict], salida: Path, etiqueta: str, avance=None) -> 
             if avance and e.get("paso"):
                 avance(f"{e.get('compu') or 'Tu compu'}: {e['paso']}", e.get("avance") or 0)
         sin_tomar = est == "en_cola" and time.time() - desde > 600
+        if al_mandar and (estado().get("mi_voz") or {}).get("tid") != tid:
+            raise InterruptedError("Se pidió otra prueba")
         if est in ("error", "cancelado") or sin_tomar or time.time() - mov > 3600:
             if est not in ("error", "cancelado"):
                 try:
