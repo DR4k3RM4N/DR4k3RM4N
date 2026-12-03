@@ -622,10 +622,194 @@ def pasar_a_mi_voz() -> list[str]:
     return hechos
 
 
+# ---------- 🎙️ TU voz, grabada por ti: subes UN audio con todo el guion y aquí se corta por escenas ----------
+MAX_ESPERANDO_GRABACION = 3  # guiones listos esperando tu audio: con estos, la oficina no empieza más
+EXT_NARRACION = (".m4a", ".mp3", ".wav", ".ogg", ".webm", ".aac", ".flac", ".mp4", ".mov", ".opus")
+# 🧽 limpia el ruido de fondo, recorta silencios largos (más de 0.7 s quedan en 0.35 s: más ritmo) y empareja el volumen
+FILTRO_NARRACION = ("highpass=f=80,lowpass=f=12000,afftdn=nr=10:nf=-40:tn=1,"
+                    "silenceremove=start_periods=1:start_threshold=-50dB:stop_periods=-1:stop_duration=0.7:"
+                    "stop_threshold=-50dB:stop_silence=0.35,loudnorm=I=-16:TP=-1.5:LRA=11")
+_oido_servidor: dict = {}
+
+
+def voz_modo() -> str:
+    """«grabo»: tú grabas la voz de cada caso; «jorge»: la voz de Azure (automática)."""
+    return estado().get("voz_modo") or "jorge"
+
+
+def _normalizador():
+    """Las mismas reglas de números a palabras que la voz («1985» → «mil novecientos ochenta y cinco»)."""
+    if "norm" not in _oido_servidor:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("voz_clon", config.BASE.parent / "salaedicion" / "voz_clon.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _oido_servidor["norm"] = mod._normal
+    return _oido_servidor["norm"]
+
+
+def _oir(wav: Path, pista: str) -> list[dict]:
+    """Whisper (el del servidor, en el procesador): cada palabra con su inicio y fin."""
+    import os
+    from faster_whisper import WhisperModel
+    if "modelo" not in _oido_servidor:
+        _oido_servidor["modelo"] = WhisperModel(config.env("WHISPER_MODELO", "small") or "small", device="cpu",
+                                                compute_type="int8", cpu_threads=max(2, (os.cpu_count() or 4) // 2))
+    segs, _ = _oido_servidor["modelo"].transcribe(str(wav), language="es", word_timestamps=True, beam_size=2,
+                                                  initial_prompt=pista[:600] or None, condition_on_previous_text=False)
+    return [{"w": w.word.strip(), "t": float(w.start), "f": float(w.end)} for sg in segs for w in (sg.words or []) if w.word.strip()]
+
+
+def alinear(escenas: list[str], oidas: list[dict], dur: float) -> dict:
+    """Empata palabra por palabra el guion con lo que se oyó → dónde empieza cada escena y el tiempo de cada palabra."""
+    import difflib
+    norm = _normalizador()
+    guion, gtok = [], []
+    for k, txt in enumerate(escenas):
+        for w in txt.split():
+            toks = norm(w)
+            guion.append((k, w, list(range(len(gtok), len(gtok) + len(toks)))))
+            gtok += toks
+    otok, dueno = [], []
+    for j, w in enumerate(oidas):
+        for tk in norm(w["w"]):
+            otok.append(tk)
+            dueno.append(j)
+    mapa = {}
+    for a, b, n in difflib.SequenceMatcher(None, gtok, otok, autojunk=False).get_matching_blocks():
+        for i in range(n):
+            mapa[a + i] = dueno[b + i]
+    tiempos = []
+    for _, _, idx in guion:
+        js = [mapa[i] for i in idx if i in mapa]
+        tiempos.append([oidas[min(js)]["t"], oidas[max(js)]["f"]] if js else None)
+    i = 0  # las palabras que no se oyeron claro: se reparten entre las vecinas
+    while i < len(tiempos):
+        if tiempos[i] is not None:
+            i += 1
+            continue
+        j = i
+        while j < len(tiempos) and tiempos[j] is None:
+            j += 1
+        ini = tiempos[i - 1][1] if i else 0.0
+        fin = tiempos[j][0] if j < len(tiempos) else dur
+        paso = max(0.0, fin - ini) / (j - i)
+        for k in range(i, j):
+            tiempos[k] = [ini + paso * (k - i), ini + paso * (k - i + 1)]
+        i = j
+    cubierto = [0] * len(escenas)
+    total = [0] * len(escenas)
+    for (k, _, idx) in guion:
+        total[k] += len(idx)
+        cubierto[k] += sum(1 for i in idx if i in mapa)
+    primero = {}
+    ultimo = {}
+    for n, (k, _, _) in enumerate(guion):
+        primero.setdefault(k, n)
+        ultimo[k] = n
+    cortes = [0.0]
+    for k in range(1, len(escenas)):
+        if k not in primero:
+            cortes.append(cortes[-1])
+            continue
+        ini, fin_ant = tiempos[primero[k]][0], tiempos[ultimo[k - 1]][1] if (k - 1) in ultimo else cortes[-1]
+        corte = (fin_ant + ini) / 2 if ini > fin_ant else ini
+        cortes.append(max(corte, cortes[-1] + 0.3))
+    cortes.append(dur)
+    return {"guion": guion, "tiempos": tiempos, "cortes": cortes,
+            "cobertura": round(len(mapa) / max(1, len(gtok)), 3),
+            "por_escena": [round(c / t, 3) if t else 1.0 for c, t in zip(cubierto, total)]}
+
+
+def guardar_narracion(cid: str, origen: Path) -> dict:
+    c = caso(cid)
+    if not c or c.get("hecho") or not (carpeta(cid) / "guion.json").exists():
+        origen.unlink(missing_ok=True)
+        return {"error": "Ese caso no existe, ya se publicó o todavía no tiene guion."}
+    if (c.get("narracion") or {}).get("estado") == "procesando":
+        origen.unlink(missing_ok=True)
+        return {"error": "Ya estoy procesando un audio de este caso."}
+    _poner(cid, narracion={"estado": "procesando", "desde": time.time(), "detalle": "Limpiando tu audio"})
+    threading.Thread(target=_procesar_narracion, args=(cid, origen), daemon=True).start()
+    return {"ok": True}
+
+
+def _procesar_narracion(cid: str, origen: Path) -> None:
+    ndir = carpeta(cid) / "narracion"
+    try:
+        limpia = ndir / "limpia.wav"
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(origen), "-vn", "-ac", "1", "-ar", "44100",
+                        "-af", FILTRO_NARRACION, str(limpia)], check=True, timeout=1800)
+        dur = _duracion(limpia)
+        if dur < 20:
+            raise ValueError(f"Tu audio quedó de {dur:.0f} s: sube la lectura completa del guion.")
+        escenas = [_texto_escena(e) for e in (_leer(carpeta(cid) / "guion.json", {}).get("escenas") or [])]
+        _poner(cid, narracion={**(caso(cid).get("narracion") or {}), "detalle": f"Escuchando tu audio ({round(dur / 60, 1)} min)…"})
+        oidas = [{"w": "…", "t": 0.0, "f": 0.0}] if DEMO else _oir(limpia, " ".join(escenas))
+        if DEMO:  # sin Whisper: cada palabra del guion a ritmo parejo
+            palabras = " ".join(escenas).split()
+            paso = dur / max(1, len(palabras))
+            oidas = [{"w": w, "t": i * paso, "f": (i + 0.9) * paso} for i, w in enumerate(palabras)]
+        al = alinear(escenas, oidas, dur)
+        flojas = [str(k + 1) for k, x in enumerate(al["por_escena"]) if x < 0.4]
+        if al["cobertura"] < 0.7 or flojas:
+            raise ValueError(f"Tu audio coincide {round(al['cobertura'] * 100)} % con el guion"
+                             + (f" y no encontré la(s) escena(s) {', '.join(flojas)}" if flojas else "")
+                             + ". ¿Es el guion de este caso? Léelo completo, en orden.")
+        _guardar_voz_vieja(cid)
+        vdir = carpeta(cid) / "voz"
+        vdir.mkdir(parents=True, exist_ok=True)
+        cortes = al["cortes"]
+        for k in range(len(escenas)):
+            a, b = cortes[k], cortes[k + 1]
+            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{a:.3f}", "-to", f"{b:.3f}", "-i", str(limpia),
+                            "-ac", "1", "-ar", "44100", "-b:a", "160k", str(vdir / f"escena_{k + 1:02d}.mp3")], check=True, timeout=600)
+            pal = [{"w": w, "t": round(max(0.0, t[0] - a), 3), "d": round(max(0.05, t[1] - t[0]), 3)}
+                   for (kk, w, _), t in zip(al["guion"], al["tiempos"]) if kk == k]
+            _escribir(vdir / f"escena_{k + 1:02d}.palabras.json", pal)
+        video = carpeta(cid) / "video.mp4"
+        claves = ["voz"]
+        if video.exists():  # ya tenía video con otra voz: se rehace
+            video.replace(carpeta(cid) / "video-v1.mp4")
+            claves += ["video", "youtube"]
+            _poner(cid, tid=None, servidor=False)
+        _poner(cid, voz_de="miguel-real", espera_grabacion=False, voz_jorge=False,
+               narracion={"estado": "listo", "fin": time.time(), "cobertura": round(al["cobertura"] * 100),
+                          "duracion": round(dur), "escenas": len(escenas)})
+        for clave in claves:
+            _paso(cid, clave, "pendiente", error=None, intentos=0, detalle="")
+        _bitacora(cid, f"🎙️ Tu audio quedó: {round(dur / 60, 1)} min, coincide {round(al['cobertura'] * 100)} % con el guion, "
+                       f"cortado en {len(escenas)} escenas (sin ruido y sin pausas largas)")
+        vuelta()
+    except Exception as exc:  # noqa: BLE001
+        _poner(cid, narracion={"estado": "error", "fin": time.time(), "error": str(exc)[:300]})
+        _bitacora(cid, f"⚠️ No pude usar tu audio: {str(exc)[:200]}")
+    finally:
+        origen.unlink(missing_ok=True)
+
+
+def _guion_txt(cid: str) -> Path | None:
+    g = _leer(carpeta(cid) / "guion.json", {})
+    if not g.get("escenas"):
+        return None
+    c = caso(cid)
+    f = carpeta(cid) / "guion.txt"
+    f.write_text(f"¿Quién MATÓ a {c.get('marca')}? (#{c.get('numero')})\n\n"
+                 + "\n\n".join(_texto_escena(e) for e in g["escenas"]) + "\n", encoding="utf-8")
+    return f
+
+
 def paso_voz(cid: str, c: dict) -> None:
     g = _leer(carpeta(cid) / "guion.json", {})
     vdir = carpeta(cid) / "voz"
     escenas = g.get("escenas") or []
+    completo = all((vdir / f"escena_{i:02d}.mp3").exists() and (vdir / f"escena_{i:02d}.palabras.json").exists()
+                   for i in range(1, len(escenas) + 1))
+    if voz_modo() == "grabo" and not c.get("voz_jorge"):
+        if completo:
+            return
+        _poner(cid, espera_grabacion=True)  # 🎙️ mientras, la oficina sigue con otro caso
+        raise Esperar("🎙️ Esperando tu grabación: en la tarjeta «Tu voz» está el guion y el botón para subir tu audio")
     mia = voz_activa()
     if mia and c.get("voz_de") != VOZ_MARCA and vdir.exists():
         _guardar_voz_vieja(cid)  # 🎙️ lo que hubiera con la voz de Jorge se aparta: todo el video va con tu voz
@@ -1268,6 +1452,7 @@ def importar_programados_viejos() -> list[str]:
     return hechos
 
 
+ORDEN_GRABO = "2026-12-03-miguel-graba-su-voz"  # 🎙️ Miguel graba él mismo la voz de cada caso
 ORDEN_PAUSA_CLON = "2026-12-03-apagar-voz-clonada"  # 🛑 Miguel: la voz clonada es lenta; él grabará su voz
 ORDEN_PRENDER = "2026-12-03-noche-voz-animada"  # 🌙 Miguel se fue a dormir: que siga sola con todo
 ORDEN_REEDITAR = "2026-12-03-todo-lo-programado"  # 🔁 orden de Miguel: reeditar TODO lo programado de Quién mató (una sola vez)
@@ -1302,6 +1487,14 @@ def _orden_pausa_clon() -> None:
         except requests.RequestException:
             pass
     print("  · quién mató: orden de Miguel → voz clonada apagada y oficina en pausa", flush=True)
+
+
+def _orden_grabo() -> None:
+    e = estado()
+    if e.get("orden_grabo") == ORDEN_GRABO:
+        return
+    e["orden_grabo"], e["voz_modo"] = ORDEN_GRABO, "grabo"
+    _guardar_estado(e)
 
 
 def _orden_reeditar() -> None:
@@ -1604,8 +1797,16 @@ NECESITA_PLAN = {"investigacion", "guion"}
 
 
 # ---------------------------------------------------------------- el trabajador: un caso, paso por paso
+def _esperando_grabacion() -> list[str]:
+    if voz_modo() != "grabo":
+        return []
+    return [x for x in estado()["casos"] if caso(x).get("espera_grabacion") and not caso(x).get("hecho")
+            and not caso(x).get("saltado") and not caso(x).get("voz_jorge")]
+
+
 def _caso_actual() -> str | None:
-    pend = [x for x in estado()["casos"] if not caso(x).get("hecho") and not caso(x).get("saltado")]
+    espera = set(_esperando_grabacion())
+    pend = [x for x in estado()["casos"] if not caso(x).get("hecho") and not caso(x).get("saltado") and x not in espera]
     reed = [x for x in pend if caso(x).get("reeditar")]
     if reed:  # 🔁 primero las reediciones, la que sale más pronto antes (para que ninguna se pase de su fecha)
         return min(reed, key=lambda x: _hora_programada((caso(x).get("reeditar") or {}).get("programado")) or 9e12)
@@ -1619,6 +1820,8 @@ def _trabajar() -> None:
         if not e["activa"]:
             return
         cid = _caso_actual()
+        if not cid and len(_esperando_grabacion()) >= MAX_ESPERANDO_GRABACION:
+            return  # 🎙️ ya hay guiones esperando tu audio: no empiezo más hasta que grabes
         if not cid:
             from . import director
             if not director.permitido("expedientes") or not _plan():
@@ -1682,6 +1885,7 @@ def iniciar() -> None:
         _migrar_viejos()
         _limpiar_marcas()
         _orden_pausa_clon()
+        _orden_grabo()
         _orden_reeditar()
         _orden_prender()
         try:
@@ -1738,6 +1942,25 @@ def accion(d: dict) -> dict:
             return {"error": "No hay videos sin publicar que dé tiempo de reeditar."}
         vuelta()
         return {"ok": True, "reeditar": [f"#{x['numero']} {x['marca']}" for x in hechos]}
+    elif a == "voz_modo":
+        modo = d.get("modo")
+        if modo not in ("grabo", "jorge"):
+            return {"error": "¿Quién narra?"}
+        e = estado()
+        e["voz_modo"] = modo
+        _guardar_estado(e)
+        if modo == "jorge":  # lo que esperaba tu audio sigue con Jorge
+            for x in estado()["casos"]:
+                if caso(x).get("espera_grabacion"):
+                    _poner(x, espera_grabacion=False)
+                    _paso(x, "voz", "pendiente", error=None, intentos=0, detalle="")
+    elif a == "narrar_jorge" and cid:  # este caso, sin tu grabación: su voz de Jorge de antes o una nueva
+        vieja = carpeta(cid) / "voz-v1"
+        if vieja.exists() and not (carpeta(cid) / "voz").exists():
+            vieja.replace(carpeta(cid) / "voz")
+        _poner(cid, voz_jorge=True, espera_grabacion=False)
+        _paso(cid, "voz", "pendiente", error=None, intentos=0, detalle="")
+        _bitacora(cid, "🤖 Este caso va con la voz de Jorge (sin tu grabación)")
     elif a == "voz_prueba":
         return probar_mi_voz(todas=bool(d.get("todas")))
     elif a == "voz_usar":
@@ -1805,11 +2028,31 @@ def resumen() -> dict:
             "trabajando": bool(_hilo.get("trabajo") and _hilo["trabajo"].is_alive()), "plan": _plan(),
             "azure": bool(fb._azure()) or DEMO, "canal": bool(_canal().get("canal_youtube")) or DEMO,
             "compus": _compus_noir(), "reeditables": reeditables(), "mi_voz": mi_voz(), "compus_voz": _compus("voz_clon"),
+            "voz_modo": voz_modo(), "por_grabar": _por_grabar(),
             "reeditando": [f"#{caso(x).get('numero')} {caso(x).get('marca')}" for x in e["casos"]
                            if caso(x).get("reeditar") and not caso(x).get("hecho")]}
 
 
+def _por_grabar() -> list[dict]:
+    """Los casos que esperan tu audio (o que lo están procesando) con su guion, para la tarjeta «Tu voz»."""
+    out = []
+    for cid in estado()["casos"]:
+        c = caso(cid)
+        n = c.get("narracion") or {}
+        if c.get("hecho") or c.get("saltado") or not (c.get("espera_grabacion") or n.get("estado") in ("procesando", "error")
+                                                        or (n.get("estado") == "listo" and time.time() - (n.get("fin") or 0) < 3600)):
+            continue
+        g = _leer(carpeta(cid) / "guion.json", {})
+        out.append({"id": cid, "numero": c.get("numero"), "marca": c.get("marca"), "narracion": n,
+                    "programado": (c.get("reeditar") or {}).get("programado") or c.get("programado") or "",
+                    "escenas": [_texto_escena(e) for e in g.get("escenas") or []],
+                    "palabras": sum(len(_texto_escena(e).split()) for e in g.get("escenas") or [])})
+    return out
+
+
 def archivo(cid: str, nombre: str) -> Path | None:
+    if nombre == "guion.txt" and "/" not in cid and ".." not in cid and cid in estado()["casos"]:
+        return _guion_txt(cid)
     if cid == "mi_voz" and re.fullmatch(r"prueba(_[abc])?\.mp3", nombre):
         p = MI_VOZ / nombre
         return p if p.exists() else None
