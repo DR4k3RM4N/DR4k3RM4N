@@ -461,7 +461,7 @@ def _manifiesto(cid: str, c: dict) -> tuple[list[str], dict]:
     sfx = config.BASE / "estilo" / "sfx"
     for f in sorted(sfx.glob("*")) if sfx.exists() else []:
         poner(f, f"estilo/sfx/{f.name}")
-    m = {"escenas": esc_m, "mapa": mapa, "estilo_edicion": "noir", "cerebro": "auto", "acento": "#FFD60A",
+    m = {"escenas": esc_m, "mapa": mapa, "estilo_edicion": "noir", "cerebro": "claude",  # 🧠 Claude dirige (Opus) "acento": "#FFD60A",
          "ctx": {"ficha": {"title": f"¿Quién MATÓ a {c['marca']}?"}}, "marca": c["marca"], "numero": c["numero"]}
     return entradas, m
 

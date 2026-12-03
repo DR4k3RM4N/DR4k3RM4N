@@ -228,6 +228,11 @@ def editar_auto(mesa: Path, m: dict, avance, log) -> Path | None:
     edu = {"lana": estilo_lana, "noir": estilo_noir}.get(m.get("estilo_edicion"), estilo_pro).armar(mesa, m, borrador)
     (mesa / "edu.json").write_text(json.dumps(edu, ensure_ascii=False, indent=1), encoding="utf-8")
     avance("🎬 Armando la edición con el estilo del canal", 0.1)
+    return _render(mesa, total, avance, log)
+
+
+def _render(mesa: Path, total: float, avance, log) -> Path | None:
+    """Renderiza mesa/edu.json → video_final.mp4 y revisa que la voz quede completa."""
     entorno = {**__import__("os").environ, "SALA_EDITOR_DIR": str(mesa)}
     proceso = subprocess.Popen([sys.executable, str(AQUI / "herramientas.py"), "edu", "edu.json", "video_final.mp4"],
                                cwd=str(mesa), env=entorno, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -247,6 +252,129 @@ def editar_auto(mesa: Path, m: dict, avance, log) -> Path | None:
         log(f"El video dura {dur:.0f} s y la narración {total:.0f} s: uso la plantilla.")
         return None
     return final
+
+
+# ---------------------------------------------------------------- 🕵️ ¿Quién MATÓ a…? dirigido por Claude
+GUIA_NOIR = """# Eres el director de edición de «¿Quién MATÓ a…?» — {titulo}
+
+Serie documental de YouTube (México) sobre el auge y la caída de una marca, al estilo de los mejores canales de
+«rise and fall» de negocios: motion graphics, fotos recortadas, cifras gordas que cuentan, recortes de artículos
+subrayados con marcatexto, sellos de goma, cinta amarilla de «NO PASAR» y clips de archivo reales. Hablas español
+de México. Usa tu criterio de director: que se sienta HECHO A MANO por un editor top, no por una plantilla.
+
+## Lo que hay en tu mesa (esta carpeta)
+- `edu.json`: la edición BASE, ya armada por código (estructura buena, pero mecánica). La vas a mejorar.
+- `manifiesto.json`: por escena, `narracion` (lo que dice la voz), `texto_pantalla` (frases cortas del guionista),
+  `citas` (citas REALES de las fuentes, con su medio), `fotos` y `clips` (comerciales/noticieros de archivo).
+- `audio/escena_XX.palabras.json` (y `palabras` dentro de cada escena de edu.json): cuándo dice la voz cada palabra
+  (segundos desde el inicio de ESA escena). Úsalo para que todo entre justo cuando se dice.
+- `img/…` fotos y `vid/…` clips. MÍRALOS: las fotos con Read; los clips con `{t} cuadros vid/e01_0.mp4 0 6 6`.
+
+## Qué mejorar (en este orden)
+1. **Que lo que se ve sea lo que se dice.** Revisa cada tramo: foto/clip correcto para esa frase (no la cara de una
+   persona cuando se habla de otra, no el logo cuando se habla de tiendas). Reacomoda fotos y clips entre tramos.
+2. **Ritmo.** Un cambio visual cada 2-4 s; nada quieto más de 5 s. Cada cifra, año, nombre o sello entra en el
+   instante en que la voz lo dice (con los tiempos de palabras), no antes.
+3. **Titulares y etiquetas con gancho**: 2-5 palabras, MAYÚSCULAS, sacadas de lo que dice la voz o de texto_pantalla.
+4. **Momentos clave** (el error fatal, la quiebra, los cierres, los despidos, el giro): remátalos con sello, cinta,
+   `sacudida`, `zoom_golpe` o `destello` (sin abusar: que pesen).
+5. **Clips de archivo** donde más peguen (el gancho y los momentos de «así era la marca»), a pantalla completa con
+   su etiqueta «ARCHIVO · año» y la fuente en la esquina (como en la base).
+6. **Variedad**: alterna fondos (estudio, sala, marca, rayos, foto/clip completos) y acomodos; que no se repita
+   el mismo esquema dos tramos seguidos.
+
+## Reglas que NO se rompen
+- **Nada inventado**: cifras, años, nombres y hechos SOLO los que dice la narración. Las citas del `articulo` van
+  TAL CUAL vienen en `citas` (puedes elegir qué palabras resaltar). Las etiquetas de fuente (`nombre`) no se cambian.
+- No cambies el número de escenas, ni `duracion`, `audio` o `palabras` de ninguna escena.
+- Tiempos de capas (`desde`/`hasta`) en segundos desde el inicio de SU escena, dentro de [0, duracion].
+- Solo archivos que existen en la mesa. Sin subtítulos (`subtitulos.activar` = false) y sin música.
+- Solo piezas del kit (abajo). Fíjate cómo las usa la base para los campos.
+
+## Piezas del kit (capas)
+`fondo` (con `fondo`: tipo estudio|sala|marca(+texto)|rayos|imagen|video(+archivo, ajuste contener, oscurecer); estilo
+barrido|corte) · `recorte` (foto con borde: archivo, x, y, tamano, angulo, lado izquierda|derecha, estilo «bn» para
+personas, nombre) · `cifra` (numero, prefijo, sufijo, decimales, etiqueta, titulo, contar=false para años; o texto) ·
+`articulo` (texto=cita, resaltar=parte de la cita, titulo, nombre=fuente) · `etiqueta` (texto; estilo roja|blanca|cinta)
+· `titular` (texto; estilo rojo) · `cinta` (texto amarillo de «NO PASAR»; y, angulo) · `capitulo` (cortinilla: titulo,
+texto) · `sello` (estilo goma; texto QUIEBRA/CERRADO…) · `tachar` (X roja sobre algo) · `grafica` (estilo baja|sube, sin
+números) · `camara` (empuje lento: tamano, x, y) · `sacudida` · `zoom_golpe` · `destello` · `flecha` · `circulo`.
+Posiciones x, y de 0 a 1 (centro de la pieza). Efectos de sonido: `sfx` de la escena (los que ya están en estilo/sfx).
+
+## Cómo revisar tu trabajo (hazlo)
+- Tramo corto: `{t} edu edu.json prueba.mp4 DESDE HASTA` (segundos del video COMPLETO), luego
+  `{t} cuadros prueba.mp4 0 DURACION 8` y mira la hoja que te dice (en vistas/).
+- Revisa al menos el gancho (primeros 20 s) y 2-3 momentos clave. Que nada se encime ni se corte en la orilla.
+- NO renderices el video completo: eso lo hago yo al final.
+
+## Al terminar
+Guarda `edu.json` (JSON válido) y escribe `LISTO.txt` con 3-6 líneas de lo que cambiaste. Tienes ~40 minutos.
+"""
+
+
+def _noir_valido(mesa: Path, base: dict) -> dict | None:
+    """El edu.json de Claude, si respeta lo que no se toca (escenas, duraciones, audios, archivos). Si no, None."""
+    try:
+        nuevo = json.loads((mesa / "edu.json").read_text(encoding="utf-8"))
+        eb, en = base["escenas"], nuevo["escenas"]
+        if len(eb) != len(en):
+            return None
+        for a, b in zip(eb, en):
+            if abs(float(a["duracion"]) - float(b.get("duracion") or 0)) > 0.05 or a.get("audio") != b.get("audio"):
+                return None
+            b["duracion"], b["audio"], b["palabras"] = a["duracion"], a.get("audio"), a.get("palabras")
+            for c in b.get("capas") or []:
+                fo = c.get("fondo") or {}
+                for arch in (c.get("archivo"), fo.get("archivo")):
+                    if arch and not (mesa / arch).exists():
+                        return None
+            for x in b.get("sfx") or []:
+                if not (mesa / str(x.get("archivo", ""))).exists():
+                    return None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    for k in ("ancho", "alto", "fps", "acento", "acento2", "peligro", "barra", "subtitulos", "musica"):  # lo general, como la base
+        if k in base:
+            nuevo[k] = base[k]
+    return nuevo
+
+
+def editar_noir(mesa: Path, m: dict, claude: str, avance, log) -> Path | None:
+    """🕵️🧠 ¿Quién MATÓ a…? con el cerebro de Claude: el director de código deja la base y Claude (Opus, tu plan)
+    la convierte en edición de documental de primer nivel. Si Claude falla o no respeta las reglas → None."""
+    import editor_ia
+    import estilo_noir
+    import os
+
+    ULTIMO["limite"] = False
+    _, borrador = preparar(mesa, m)
+    base = estilo_noir.armar(mesa, m, borrador)
+    texto = json.dumps(base, ensure_ascii=False, indent=1)
+    (mesa / "edu.json").write_text(texto, encoding="utf-8")
+    (mesa / "edu_base.json").write_text(texto, encoding="utf-8")
+    total = sum(e["duracion"] for e in base["escenas"])
+    py = editor_ia._ruta(editor_ia.python_exe())
+    herramientas = editor_ia._ruta(AQUI / "herramientas.py")
+    (mesa / "CLAUDE.md").write_text(GUIA_NOIR.format(titulo=m["ctx"]["ficha"].get("title", ""), t=f'"{py}" "{herramientas}"'),
+                                    encoding="utf-8")
+    avance("🧠 Claude está dirigiendo la edición", 0.08)
+    inicio = time.time()
+    try:
+        editor_ia.correr(mesa, claude, "Dirige la edición siguiendo CLAUDE.md: empieza leyéndolo, luego edu.json y manifiesto.json.",
+                         lambda paso, f: avance(f"🧠 Claude: {paso}", 0.08 + 0.6 * min(1, (time.time() - inicio) / 2400)),
+                         minutos=50, modelo=os.environ.get("SALA_NOIR_MODELO", "opus"),
+                         esfuerzo=os.environ.get("SALA_NOIR_ESFUERZO", "high"))
+    except Exception as exc:  # noqa: BLE001
+        ULTIMO["limite"] = "límite" in str(exc).lower() or "limit" in str(exc).lower()
+        log(f"Claude no terminó la edición: {exc}")
+        return None
+    nuevo = _noir_valido(mesa, base)
+    if not nuevo:
+        log("La edición de Claude no respetó las reglas (escenas/duraciones/archivos): va la del director.")
+        return None
+    (mesa / "edu.json").write_text(json.dumps(nuevo, ensure_ascii=False, indent=1), encoding="utf-8")
+    avance("🎬 Renderizando la edición de Claude", 0.7)
+    return _render(mesa, total, lambda paso, f: avance(paso, 0.7 + 0.25 * f), log)
 
 
 if __name__ == "__main__":  # prueba: python editor_youtube.py CARPETA (con manifiesto.json ya bajado)

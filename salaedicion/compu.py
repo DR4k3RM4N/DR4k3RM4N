@@ -857,6 +857,17 @@ def editar_edu(of: "Oficina", t: dict, temporal: Path, avance, con_claude: bool 
             avance("Se acabó tu plan de Claude: edita el director automático", 0.5)
         else:
             avance("Claude no terminó: edita el director automático", 0.5)
+    # 🕵️🧠 ¿Quién MATÓ a…?: Claude (Opus, tu plan) dirige sobre la base del director; si no se puede, va la base
+    if estilo == "noir" and m.get("cerebro") == "claude" and claude_code() and listo_motion and not plan_pausado():
+        import editor_youtube
+        final = editor_youtube.editar_noir(mesa, m, claude_code(), avance, log)
+        if final:
+            return entregar(final, "claude", f"Claude dirigió «{t.get('etiqueta')}».")
+        if editor_youtube.ULTIMO["limite"]:
+            pausar_plan()
+            avance("Se acabó tu plan de Claude: edita el director automático", 0.5)
+        else:
+            avance("Claude no terminó: edita el director automático", 0.5)
     if estilo in ("lana", "pro", "noir") and listo_motion:  # 🎬 director automático: no gasta plan
         import editor_youtube
         final = editor_youtube.editar_auto(mesa, m, avance, log)

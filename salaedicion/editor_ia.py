@@ -181,13 +181,28 @@ def _paso(uso: dict) -> str:
     return f"{DESCRIPCION.get(nombre, nombre)} {archivo}".strip()[:60]
 
 
-def correr(mesa: Path, claude: str, prompt: str, avance, minutos: int = 60, modelo: str = "") -> dict:
-    """Corre Claude Code en la mesa del proyecto (continuando su plática) y regresa el evento final."""
+def correr(mesa: Path, claude: str, prompt: str, avance, minutos: int = 60, modelo: str = "", esfuerzo: str = "") -> dict:
+    """Corre Claude Code en la mesa del proyecto (continuando su plática) y regresa el evento final.
+    `esfuerzo` (low/medium/high): qué tanto piensa; si tu Claude Code es viejito y no lo conoce, se corre sin él."""
+    if esfuerzo:
+        try:
+            return _correr(mesa, claude, prompt, avance, minutos, modelo, esfuerzo)
+        except RuntimeError as exc:
+            f = mesa / "claude_errores.txt"
+            errores = f.read_text(encoding="utf-8", errors="replace") if f.exists() else ""
+            if "effort" not in (errores + str(exc)).lower():
+                raise
+    return _correr(mesa, claude, prompt, avance, minutos, modelo, "")
+
+
+def _correr(mesa: Path, claude: str, prompt: str, avance, minutos: int, modelo: str, esfuerzo: str) -> dict:
     carpeta = mesa.parent
     base = [claude, "-p", prompt, "--output-format", "stream-json", "--verbose", "--add-dir", str(carpeta),
             "--permission-mode", "acceptEdits", "--allowedTools", "Bash,Read,Write,Edit,Glob,Grep"]
     if modelo:
         base += ["--model", modelo]
+    if esfuerzo:
+        base += ["--effort", esfuerzo]
     entorno = {**os.environ, "SALA_EDITOR_DIR": str(mesa)}
     final: dict = {}
     for intento in (["--continue"], []):  # con memoria; si no hay plática anterior, una nueva
