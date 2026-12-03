@@ -46,7 +46,7 @@ RAICES = [REPO / "tiktokshop" / "salida", REPO / "autocanal" / "salida", AQUI / 
           REPO / "autocanal" / "estilo" / "sfx",
           *([Path(os.environ["AUTOCANAL_ESTILO"]) / "sfx"] if os.environ.get("AUTOCANAL_ESTILO") else []),
           *([Path(os.environ["AUTOCANAL_EXPEDIENTES"])] if os.environ.get("AUTOCANAL_EXPEDIENTES") else [])]
-EXT_RESULTADO = {".mp4", ".jpg", ".json", ".srt", ".txt"}  # video, miniaturas, subtítulos, capítulos y créditos
+EXT_RESULTADO = {".mp4", ".jpg", ".json", ".srt", ".txt", ".mp3"}  # video, miniaturas, subtítulos, capítulos y créditos
 TIENDA_URL = "http://127.0.0.1:8766"  # oficina de TikTok (para saber a qué productos hacerles carpeta en tus compus)
 MAX_RESULTADO = 2 * 1024 ** 3
 DIRECTOR = REPO / "autocanal" / "director.json"  # 🎯 prioridades y enfoque que elige el jefe en /director
@@ -160,7 +160,7 @@ class Sala(Aprendizaje, Proyectos):
                         for t in sorted(self.trabajos.values(), key=lambda t: -t["creado"])[:30]]
             tareas = [{"id": t["id"], "agente": self.editor_id(t["compu"]), "etapa": "edicion",
                        "accion": {"pensar": "Pensar", "claude_libre": "Editor IA", "probar_app": "📱 Probar app",
-                                "edu": "🎬 Video de YouTube", "edu_ia": "🎬 Claude edita video", "edu_estilo": "🐑 Video con estilo", "probar_ssh": "🔑 Probar SSH",
+                                "edu": "🎬 Video de YouTube", "edu_ia": "🎬 Claude edita video", "edu_estilo": "🐑 Video con estilo", "voz_clon": "🎙️ Tu voz", "probar_ssh": "🔑 Probar SSH",
                                 "expediente": "🕵️ Video de Expedientes"}.get(t["tipo"], "Editar"),
                        "titulo": t["etiqueta"], "estado": {"listo": "hecha", "error": "fallo", "cancelado": "cancelada"}.get(t["estado"], "trabajando"),
                        "inicio": t.get("inicio"), "fin": t.get("fin"), "error": t.get("error"), "paso": t.get("paso"),
@@ -432,7 +432,7 @@ class Sala(Aprendizaje, Proyectos):
                     return False  # primero tus compus; si en 30 s ninguna lo toma, lo hace el servidor
                 return (t["estado"] == "en_cola" and t["tipo"] in c["tipos"] and t.get("fija") in (None, c["id"])
                         and not (dos_carriles and t["tipo"] == "probar_app")
-                        and (d.get("oido_listo", True) or t["tipo"] in ("pensar", "claude_libre", "probar_app", "edu", "edu_ia", "edu_estilo", "probar_ssh", "expediente")))
+                        and (d.get("oido_listo", True) or t["tipo"] in ("pensar", "claude_libre", "probar_app", "edu", "edu_ia", "edu_estilo", "voz_clon", "probar_ssh", "expediente")))
 
             if "capacidad" in d:  # 🖥️ compus nuevas: editan VARIOS videos a la vez (según lo que aguantan)
                 cap = max(1, min(6, int(d.get("capacidad") or 1)))
@@ -458,7 +458,7 @@ class Sala(Aprendizaje, Proyectos):
                               if t["estado"] == "en_cola" and t["tipo"] in c["tipos"] and t.get("fija") in (None, c["id"])
                               and sirve(t)
                               and not (dos_carriles and t["tipo"] == "probar_app")
-                              and (d.get("oido_listo", True) or t["tipo"] in ("pensar", "claude_libre", "probar_app", "edu", "edu_ia", "edu_estilo", "probar_ssh", "expediente"))),
+                              and (d.get("oido_listo", True) or t["tipo"] in ("pensar", "claude_libre", "probar_app", "edu", "edu_ia", "edu_estilo", "voz_clon", "probar_ssh", "expediente"))),
                              None) if libre else None
             if pendiente:
                 pendiente.update(estado="asignado", compu=c["id"], slot=c["slot"], inicio=time.time(), paso="Bajando tus clips")

@@ -903,6 +903,63 @@ def editar_edu(of: "Oficina", t: dict, temporal: Path, avance, con_claude: bool 
     log(f"Edu: edité «{t.get('etiqueta')}».")
 
 
+def _python_voz() -> Path:
+    """🎙️ El Python aparte del clonador de voz (Chatterbox + PyTorch con CUDA). Se instala solo la primera vez (~10 min)."""
+    venv = CARPETA / "voz_venv"
+    py = venv / ("Scripts/python.exe" if WINDOWS else "bin/python")
+    if (venv / ".listo").exists() and py.exists():
+        return py
+    sin_ventana = {"creationflags": 0x08000000} if WINDOWS else {}
+    log("🎙️ Instalando el clonador de voz (Chatterbox, una sola vez; tarda ~10 min)…")
+    if not py.exists():
+        subprocess.run([sys.executable.replace("pythonw", "python"), "-m", "venv", str(venv)], check=True, timeout=600, **sin_ventana)
+    pip = [str(py), "-m", "pip", "install", "--disable-pip-version-check", "-q"]
+    subprocess.run(pip + ["--upgrade", "pip"], check=True, timeout=600, **sin_ventana)
+    subprocess.run(pip + ["torch==2.6.0", "torchaudio==2.6.0", "--index-url", "https://download.pytorch.org/whl/cu124"],
+                   check=True, timeout=3600, **sin_ventana)
+    subprocess.run(pip + ["chatterbox-tts"], check=True, timeout=3600, **sin_ventana)
+    (venv / ".listo").write_text("1", encoding="utf-8")
+    return py
+
+
+def voz_clon(of: "Oficina", t: dict, temporal: Path, avance) -> None:
+    """🎙️ Narra los textos con la voz clonada de Miguel y regresa un .mp3 por texto."""
+    textos = [x for x in t["parametros"].get("textos") or [] if re.fullmatch(r"[\w-]{1,40}", str(x.get("nombre", "")))]
+    if not textos or not t["entradas"]:
+        raise RuntimeError("Faltan la muestra de voz o los textos.")
+    avance("Preparando el clonador de voz", 0.02)
+    py = _python_voz()
+    temporal.mkdir(parents=True, exist_ok=True)
+    muestra = temporal / "muestra.wav"
+    of.bajar(t["id"], 0, muestra)
+    (temporal / "trabajos.json").write_text(json.dumps(textos, ensure_ascii=False), encoding="utf-8")
+    salida = temporal / "voz"
+    proceso = subprocess.Popen([str(py), str(AQUI / "voz_clon.py"), str(muestra), str(temporal / "trabajos.json"), str(salida)],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                               creationflags=0x08000000 if WINDOWS else 0)
+    ultimas = []
+    for linea in proceso.stdout:
+        linea = linea.strip()
+        ultimas = (ultimas + [linea])[-12:]
+        if linea.startswith("AVANCE "):
+            _, hechos, total = linea.split()
+            avance(f"🎙️ Narrando con tu voz ({hechos} de {total} frases)", 0.05 + 0.85 * int(hechos) / max(1, int(total)))
+    proceso.wait()
+    if proceso.returncode:
+        raise RuntimeError("El clonador de voz falló: " + " | ".join(ultimas)[-400:])
+    for x in textos:
+        wav, mp3 = salida / f"{x['nombre']}.wav", salida / f"{x['nombre']}.mp3"
+        if not wav.exists():
+            raise RuntimeError(f"No salió el audio de {x['nombre']}")
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(wav), "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
+                        "-ar", "44100", "-ac", "1", "-b:a", "128k", str(mp3)], check=True, timeout=600,
+                       creationflags=0x08000000 if WINDOWS else 0)
+        of.subir(t["id"], mp3)
+    avance("Listo", 1.0)
+    of.post(f"terminar/{t['id']}", {"ok": True, "resultado": {"audios": len(textos)}})
+    log(f"🎙️ Narré {len(textos)} texto(s) con tu voz.")
+
+
 def probar_ssh(of: "Oficina", t: dict) -> None:
     """Prueba fija: entra al servidor por SSH con la llave de esta compu (sin contraseña) y sale. No corre nada más."""
     import re as _re
@@ -995,6 +1052,8 @@ def hacer(of: Oficina, t: dict) -> None:
             return editar_edu(of, t, carpeta, avance, con_claude=t["tipo"] == "edu_ia")
         if t["tipo"] == "expediente":  # 🕵️ un video de «¿Quién MATÓ a…?» con el motor de canal-youtube
             return render_expediente(of, t, carpeta, avance)
+        if t["tipo"] == "voz_clon":  # 🎙️ narrar con la voz clonada de Miguel (tarjeta NVIDIA)
+            return voz_clon(of, t, carpeta, avance)
         if t["tipo"] == "probar_ssh":  # 🔑 ¿esta compu ya entra al servidor con su llave?
             return probar_ssh(of, t)
         if t["tipo"] == "probar_app":  # 📱 el robot prueba la app en tu Android
@@ -1256,6 +1315,7 @@ def trabajar() -> None:
                           *(["expediente"] if motor_expedientes()["listo"] else []),
                           *(["edu_ia"] if datos["claude_code"] == "listo" and ESTADO_MOTION["texto"] == "listo" else []),
                           *(["edu_estilo"] if ESTADO_MOTION["texto"] == "listo" else []),  # 🐑 estilo fijo: sin Claude
+                          *(["voz_clon"] if tarjeta else []),  # 🎙️ tu voz clonada
                           # 📱 el robot paso a paso no necesita Claude Code aquí (lo piensa la oficina)
                           *(["probar_app"] if cel.get("serie") and (os.environ.get("ROBOT_MODO") != "claude_code"
                                                                     or datos["claude_code"] == "listo") else [])]

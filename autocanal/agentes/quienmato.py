@@ -330,11 +330,219 @@ def _azure_tts(texto: str, salida: Path) -> None:
             raise RuntimeError(f"No pude conectar con Azure ({exc})") from exc
 
 
+# ---------- 🎙️ TU voz: la clona Chatterbox (licencia MIT) en tu compu con tarjeta NVIDIA ----------
+MI_VOZ = CARPETA / "mi_voz"
+EXT_GRABACION = (".webm", ".ogg", ".m4a", ".mp4", ".wav", ".mp3")
+PRUEBA_FIJA = ("En los noventa, esta marca estaba en todas las casas de México. Nadie se imaginaba que, en menos de diez años, "
+               "iba a desaparecer. ¿Qué pasó? ¿Quién la mató? Hoy te lo cuento.")
+
+
+def voz_activa() -> bool:
+    return bool((estado().get("mi_voz") or {}).get("activa")) and (MI_VOZ / "muestra.wav").exists()
+
+
+def _poner_mi_voz(**campos) -> dict:
+    with _candado:
+        e = estado()
+        v = e.get("mi_voz") or {}
+        v.update(campos)
+        e["mi_voz"] = v
+        _guardar_estado(e)
+        return v
+
+
+def mi_voz() -> dict:
+    v = dict(estado().get("mi_voz") or {})
+    v["grabada"] = (MI_VOZ / "muestra.wav").exists()
+    v["prueba"] = (MI_VOZ / "prueba.mp3").exists()
+    v["activa"] = bool(v.get("activa")) and v["grabada"]
+    return v
+
+
+def _silencio(mp3: Path, dur: float) -> None:
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono",
+                    "-t", f"{dur:.2f}", "-q:a", "9", str(mp3)], check=True, timeout=60)
+
+
+def guardar_grabacion(origen: Path) -> dict:
+    """Tu grabación (la del navegador) → grabacion.wav completa + muestra.wav: ~15 s limpios, sin silencios largos,
+    a volumen parejo (es lo que Chatterbox escucha para copiar tu voz). Luego hace solita el audio de prueba."""
+    MI_VOZ.mkdir(parents=True, exist_ok=True)
+    completa, muestra = MI_VOZ / "grabacion.wav", MI_VOZ / "muestra.wav"
+    try:
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(origen), "-ac", "1", "-ar", "24000",
+                        "-af", "highpass=f=70,loudnorm=I=-18:TP=-2", str(completa)], check=True, timeout=300)
+    except subprocess.SubprocessError:
+        return {"error": "No pude leer la grabación. Inténtalo otra vez (con Chrome o Edge)."}
+    finally:
+        origen.unlink(missing_ok=True)
+    dur = _duracion(completa)
+    if dur < 25:
+        return {"error": f"La grabación quedó de {dur:.0f} s: lee los párrafos completos (mínimo 30 segundos)."}
+    limpio = "silenceremove=start_periods=1:start_threshold=-42dB:stop_periods=-1:stop_duration=0.5:stop_threshold=-42dB"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", "2", "-i", str(completa), "-af", limpio, "-t", "15",
+                    "-ac", "1", "-ar", "24000", str(muestra)], check=True, timeout=300)
+    if _duracion(muestra) < 8:
+        return {"error": "Casi no se oye tu voz en la grabación: revisa que el micrófono sea el bueno y graba otra vez."}
+    (MI_VOZ / "prueba.mp3").unlink(missing_ok=True)
+    _poner_mi_voz(activa=False, error=None, grabada_en=time.time(), duracion=round(dur))
+    probar_mi_voz()
+    return {"ok": True, "duracion": round(dur)}
+
+
+def _texto_prueba() -> str:
+    """Un pedazo de un guion de verdad (el más reciente), para oír cómo quedaría un video."""
+    for cid in reversed(estado()["casos"]):
+        for esc in (_leer(carpeta(cid) / "guion.json", {}).get("escenas") or [])[:1]:
+            texto, out = _texto_escena(esc), ""
+            for frase in re.split(r"(?<=[.!?…])\s+", texto):
+                if len(out) + len(frase) > 380:
+                    break
+                out = f"{out} {frase}".strip()
+            if len(out) > 60:
+                return out
+    return PRUEBA_FIJA
+
+
+def probar_mi_voz() -> dict:
+    if not (MI_VOZ / "muestra.wav").exists():
+        return {"error": "Primero graba tu voz."}
+    if (estado().get("mi_voz") or {}).get("probando") and time.time() - ((estado().get("mi_voz") or {}).get("probando_desde") or 0) < 5400:
+        return {"error": "Ya estoy haciendo el audio de prueba."}
+    texto = _texto_prueba()
+    _poner_mi_voz(probando=True, probando_desde=time.time(), error=None, texto_prueba=texto, avance=0, detalle="")
+
+    def hacer():
+        try:
+            if DEMO:
+                _silencio(MI_VOZ / "prueba.mp3", 6)
+            else:
+                audios = _voz_compu([{"nombre": "prueba", "texto": texto}], MI_VOZ / "prueba-salida", "🎙️ Prueba de tu voz",
+                                    lambda txt, a: _poner_mi_voz(detalle=txt, avance=a))
+                audios["prueba"].replace(MI_VOZ / "prueba.mp3")
+                shutil.rmtree(MI_VOZ / "prueba-salida", ignore_errors=True)
+            _poner_mi_voz(probando=False, error=None, prueba_en=time.time())
+        except Exception as exc:  # noqa: BLE001
+            _poner_mi_voz(probando=False, error=str(exc)[:300])
+    threading.Thread(target=hacer, daemon=True).start()
+    return {"ok": True}
+
+
+def _voz_compu(textos: list[dict], salida: Path, etiqueta: str, avance=None) -> dict:
+    """Manda los textos a tu compu con tarjeta NVIDIA (trabajo «voz_clon» de la sala) y espera los .mp3."""
+    import requests
+    if not _compus("voz_clon"):
+        raise Esperar("Esperando tu compu con tarjeta NVIDIA prendida para narrar con tu voz (sigo sola en cuanto esté)")
+    shutil.rmtree(salida, ignore_errors=True)
+    salida.mkdir(parents=True)
+    r = requests.post(f"{SALA_URL}/interno/trabajo", timeout=15, json={
+        "tipo": "voz_clon", "origen": "expedientes", "categoria": "expedientes", "etiqueta": etiqueta[:80],
+        "parametros": {"textos": textos}, "entradas": [str(MI_VOZ / "muestra.wav")], "salida": str(salida)}).json()
+    if not r.get("id"):
+        raise RuntimeError(f"La sala no aceptó la voz ({r.get('error')})")
+    tid, desde = r["id"], time.time()
+    mov, visto = desde, None
+    while True:
+        try:
+            e = requests.get(f"{SALA_URL}/interno/trabajo/{tid}", timeout=8).json()
+        except (requests.RequestException, ValueError):
+            e = {"estado": "?"}
+        est = e.get("estado")
+        if est == "listo":
+            audios = {x["nombre"]: salida / f"{x['nombre']}.mp3" for x in textos}
+            falta = [n for n, f in audios.items() if not f.exists()]
+            if falta:
+                raise RuntimeError(f"La compu terminó pero no llegó el audio de {', '.join(falta)}")
+            return audios
+        if (e.get("paso"), e.get("avance")) != visto:
+            visto, mov = (e.get("paso"), e.get("avance")), time.time()
+            if avance and e.get("paso"):
+                avance(f"{e.get('compu') or 'Tu compu'}: {e['paso']}", e.get("avance") or 0)
+        sin_tomar = est == "en_cola" and time.time() - desde > 600
+        if est in ("error", "cancelado") or sin_tomar or time.time() - mov > 3600:
+            if est not in ("error", "cancelado"):
+                try:
+                    requests.post(f"{SALA_URL}/interno/cancelar/{tid}", json={}, timeout=5)
+                except requests.RequestException:
+                    pass
+            if sin_tomar:
+                raise Esperar("Ninguna compu tomó la voz: espero a que tu compu con tarjeta esté libre")
+            raise RuntimeError(f"La voz falló en tu compu: {e.get('error') or 'no avanzó en 1 hora'}"[:300])
+        time.sleep(10)
+
+
+def _guardar_voz_vieja(cid: str) -> None:
+    vdir, vieja = carpeta(cid) / "voz", carpeta(cid) / "voz-v1"
+    if not vdir.exists():
+        return
+    if vieja.exists():
+        shutil.rmtree(vdir, ignore_errors=True)
+    else:
+        vdir.replace(vieja)
+
+
+def _rehacer_con_mi_voz(cid: str) -> None:
+    """Un caso que no se ha subido: voz otra vez (con la tuya) y video otra vez; fotos, guion y miniatura se quedan."""
+    _guardar_voz_vieja(cid)
+    f = carpeta(cid) / "video.mp4"
+    if f.exists():
+        f.replace(carpeta(cid) / "video-v1.mp4")
+    _poner(cid, tid=None, servidor=False)
+    for clave in ("voz", "video", "youtube"):
+        _paso(cid, clave, "pendiente", error=None, intentos=0, detalle="")
+    _bitacora(cid, "🎙️ Lo rehago con TU voz")
+
+
+def pasar_a_mi_voz() -> list[str]:
+    """Con tu voz prendida: lo que no se ha publicado y salió con la de Jorge se rehace con la tuya (los programados,
+    con la misma fecha). Se puede llamar seguido: solo toca lo que falta."""
+    if not voz_activa():
+        return []
+    hechos = []
+    for cid in estado()["casos"]:
+        c = caso(cid)
+        pasos = (c or {}).get("pasos") or {}
+        if (not c or c.get("saltado") or c.get("hecho") or c.get("url") or c.get("voz_de") == "miguel"
+                or (pasos.get("voz") or {}).get("estado") != "listo"
+                or any((p or {}).get("estado") == "trabajando" for p in pasos.values())):
+            continue  # los ya subidos van por la reedición; los que no tienen voz todavía la harán con la tuya
+        _rehacer_con_mi_voz(cid)
+        hechos.append(f"#{c.get('numero')} {c.get('marca')}")
+    hechos += [f"#{x['numero']} {x['marca']}" for x in reeditables() if marcar_reedicion(x["id"])]
+    return hechos
+
+
 def paso_voz(cid: str, c: dict) -> None:
     g = _leer(carpeta(cid) / "guion.json", {})
     vdir = carpeta(cid) / "voz"
-    vdir.mkdir(exist_ok=True)
     escenas = g.get("escenas") or []
+    mia = voz_activa()
+    if mia and c.get("voz_de") != "miguel" and vdir.exists():
+        _guardar_voz_vieja(cid)  # 🎙️ lo que hubiera con la voz de Jorge se aparta: todo el video va con tu voz
+    vdir.mkdir(exist_ok=True)
+    if mia:
+        faltan = [(i, esc) for i, esc in enumerate(escenas, 1)
+                  if not ((vdir / f"escena_{i:02d}.mp3").exists() and (vdir / f"escena_{i:02d}.palabras.json").exists())]
+        if faltan:
+            textos = [{"nombre": f"escena_{i:02d}", "texto": _texto_escena(esc)} for i, esc in faltan]
+            if DEMO:
+                audios = {}
+                for x in textos:
+                    audios[x["nombre"]] = vdir / f"{x['nombre']}.mp3"
+                    _silencio(audios[x["nombre"]], max(2.0, len(x["texto"].split()) / 2.7))
+            else:
+                audios = _voz_compu(textos, carpeta(cid) / "voz-salida", f"🎙️ #{c.get('numero')} {c.get('marca')} con tu voz",
+                                    lambda txt, a: _paso(cid, "voz", "trabajando", detalle=txt, avance=a))
+            for i, esc in faltan:
+                mp3 = vdir / f"escena_{i:02d}.mp3"
+                if audios[f"escena_{i:02d}"] != mp3:
+                    audios[f"escena_{i:02d}"].replace(mp3)
+                _escribir(vdir / f"escena_{i:02d}.palabras.json", _tiempos(_texto_escena(esc), _duracion(mp3)))
+            shutil.rmtree(carpeta(cid) / "voz-salida", ignore_errors=True)
+            _bitacora(cid, f"🎙️ Narrado con TU voz ({len(faltan)} escenas)")
+        _poner(cid, voz_de="miguel")
+        return
+    hice = False
     for i, esc in enumerate(escenas, 1):
         mp3, tiempos = vdir / f"escena_{i:02d}.mp3", vdir / f"escena_{i:02d}.palabras.json"
         if mp3.exists() and tiempos.exists():
@@ -356,7 +564,10 @@ def paso_voz(cid: str, c: dict) -> None:
                 _guardar_estado(e)
             _azure_tts(texto, mp3)
         _escribir(tiempos, _tiempos(texto, _duracion(mp3)))
+        hice = True
         _bitacora(cid, f"Voz escena {i} de {len(escenas)} lista")
+    if hice:
+        _poner(cid, voz_de="jorge")
 
 
 def paso_material(cid: str, c: dict) -> None:
@@ -466,12 +677,16 @@ def _manifiesto(cid: str, c: dict) -> tuple[list[str], dict]:
     return entradas, m
 
 
-def _compus_noir() -> int:
+def _compus(tipo: str = "edu_estilo") -> int:
     import requests
     try:
-        return int(requests.get(f"{SALA_URL}/interno/disponible", params={"tipo": "edu_estilo"}, timeout=4).json().get("compus") or 0)
+        return int(requests.get(f"{SALA_URL}/interno/disponible", params={"tipo": tipo}, timeout=4).json().get("compus") or 0)
     except (requests.RequestException, ValueError):
         return 0
+
+
+def _compus_noir() -> int:
+    return _compus("edu_estilo")
 
 
 class Esperar(Exception):
@@ -839,7 +1054,7 @@ def paso_youtube(cid: str, c: dict) -> None:
 
 # ---------- 🔁 reeditar con el estilo nuevo lo que todavía no se publica ----------
 MARGEN_REEDITAR = 6 * 3600  # si sale en menos de 6 h no da tiempo de rehacerlo: se deja como está
-ESTILO_VIDEO = "documental-2026-12-clips"  # súbele cuando cambie el estilo y quieras rehacer lo que no ha salido
+ESTILO_VIDEO = "documental-2026-12-claude"  # 🧠 Claude dirige la edición  # súbele cuando cambie el estilo y quieras rehacer lo que no ha salido
 
 
 def _hora_programada(programado: str | None) -> float | None:
@@ -858,8 +1073,8 @@ def reeditables() -> list[dict]:
         c = caso(cid)
         if not c or (c.get("reeditar") and not c.get("hecho")) or c.get("saltado") or not (carpeta(cid) / "video.mp4").exists():
             continue
-        if c.get("estilo_video") == ESTILO_VIDEO:
-            continue  # ya está hecho con el estilo de hoy
+        if c.get("estilo_video") == ESTILO_VIDEO and (c.get("voz_de") == "miguel" or not voz_activa()):
+            continue  # ya está hecho con el estilo de hoy (y con tu voz, si está prendida)
         if any((p or {}).get("estado") == "trabajando" for p in (c.get("pasos") or {}).values()):
             continue  # está a media chamba: se reedita cuando acabe
         if c.get("url"):
@@ -876,15 +1091,21 @@ def marcar_reedicion(cid: str) -> bool:
     if cid not in [x["id"] for x in reeditables()]:
         return False
     c = caso(cid)
-    for nombre in ("video.mp4", "material.json"):  # respaldo de lo de antes
+    solo_voz = c.get("estilo_video") == ESTILO_VIDEO  # ya tiene el estilo de hoy: solo cambia la voz (las fotos se quedan)
+    for nombre in ("video.mp4",) if solo_voz else ("video.mp4", "material.json"):  # respaldo de lo de antes
         f = carpeta(cid) / nombre
         if f.exists():
             f.replace(carpeta(cid) / f"{f.stem}-v1{f.suffix}")
     _poner(cid, reeditar={"url": c.get("url") or "", "programado": c.get("programado") or "", "desde": time.time()},
            url=None, hecho=None, tid=None, servidor=False)
-    for clave in ("material", "video", "youtube"):
+    claves = ["video", "youtube"] if solo_voz else ["material", "video", "youtube"]
+    if voz_activa() and c.get("voz_de") != "miguel":  # 🎙️ y con tu voz
+        _guardar_voz_vieja(cid)
+        claves.append("voz")
+    for clave in claves:
         _paso(cid, clave, "pendiente", error=None, intentos=0, detalle="")
-    _bitacora(cid, "🔁 Reedición con el estilo nuevo: fotos de Google y video otra vez"
+    _bitacora(cid, ("🎙️ Lo rehago con TU voz" if solo_voz else "🔁 Reedición con el estilo nuevo: fotos de Google y video otra vez"
+                    + (" y con TU voz" if "voz" in claves else ""))
               + (f"; se sube con la misma fecha ({c.get('programado')}) y se borra el viejo" if c.get("url") else ""))
     return True
 
@@ -1318,6 +1539,12 @@ def iniciar() -> None:
                 poner_miniaturas_faltantes()
             except Exception as exc:  # noqa: BLE001
                 print(f"  · quién mató (miniaturas): {exc}", flush=True)
+            if time.time() - _hilo.get("mi_voz_revision", 0) > 600:  # 🎙️ lo que falte pasar a tu voz
+                _hilo["mi_voz_revision"] = time.time()
+                try:
+                    pasar_a_mi_voz()
+                except Exception as exc:  # noqa: BLE001
+                    print(f"  · quién mató (tu voz): {exc}", flush=True)
             try:
                 vuelta()
             except Exception as exc:  # noqa: BLE001
@@ -1357,6 +1584,18 @@ def accion(d: dict) -> dict:
             return {"error": "No hay videos sin publicar que dé tiempo de reeditar."}
         vuelta()
         return {"ok": True, "reeditar": [f"#{x['numero']} {x['marca']}" for x in hechos]}
+    elif a == "voz_prueba":
+        return probar_mi_voz()
+    elif a == "voz_usar":
+        if not (MI_VOZ / "prueba.mp3").exists():
+            return {"error": "Primero oye el audio de prueba."}
+        _poner_mi_voz(activa=True)
+        hechos = pasar_a_mi_voz()
+        vuelta()
+        return {"ok": True, "rehacer": hechos}
+    elif a == "voz_no_usar":
+        _poner_mi_voz(activa=False)
+        return {"ok": True}
     elif a == "saltar" and cid:
         c = _poner(cid, saltado=True)
         _tema_hecho(c, "saltado")
@@ -1403,12 +1642,15 @@ def resumen() -> dict:
     return {"activa": e["activa"], "actual": actual, "casos": casos, "temas": temas, "ahora": time.time(),
             "trabajando": bool(_hilo.get("trabajo") and _hilo["trabajo"].is_alive()), "plan": _plan(),
             "azure": bool(fb._azure()) or DEMO, "canal": bool(_canal().get("canal_youtube")) or DEMO,
-            "compus": _compus_noir(), "reeditables": reeditables(),
+            "compus": _compus_noir(), "reeditables": reeditables(), "mi_voz": mi_voz(), "compus_voz": _compus("voz_clon"),
             "reeditando": [f"#{caso(x).get('numero')} {caso(x).get('marca')}" for x in e["casos"]
                            if caso(x).get("reeditar") and not caso(x).get("hecho")]}
 
 
 def archivo(cid: str, nombre: str) -> Path | None:
+    if cid == "mi_voz" and nombre == "prueba.mp3":
+        p = MI_VOZ / "prueba.mp3"
+        return p if p.exists() else None
     if nombre not in ("video.mp4", "miniatura.jpg") or "/" in cid or ".." in cid:
         return None
     p = carpeta(cid) / nombre

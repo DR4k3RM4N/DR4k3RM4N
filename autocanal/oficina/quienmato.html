@@ -60,6 +60,13 @@
   .mini { width: 100%; border-radius: 8px; display: block; }
   video { width: 100%; border-radius: 8px; background: #000; }
   .aviso { color: #ffd98a; margin: 0; }
+  .leer { background: var(--panel2); border-radius: 8px; padding: 12px 14px; max-height: 260px; overflow-y: auto; font-size: 15px; line-height: 1.6; }
+  .leer p { margin: 0 0 10px; } .leer p:last-child { margin: 0; }
+  .grabando { color: var(--rojo); font: 600 13px var(--mono); }
+  .grabando::before { content: "●"; margin-right: 6px; animation: parpadeo 1s steps(2) infinite; }
+  @keyframes parpadeo { 50% { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .grabando::before { animation: none; } }
+  audio { width: 100%; }
   @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } }
 </style>
 </head>
@@ -74,8 +81,9 @@
     <section class="tarjeta actual" id="actual" aria-live="polite"><p class="pista">Cargando…</p></section>
   </div>
   <div class="col">
+    <section class="tarjeta" id="mivoz"><h3>🎙️ Tu voz</h3><div id="voz"></div></section>
     <section class="tarjeta"><h3>Lo que necesita la oficina</h3><div class="chips" id="necesita"></div>
-      <p class="pista">Investigación y guion usan tu plan de Claude; la voz es Azure en el servidor; el video lo hacen tus compus (o el servidor si no hay).</p></section>
+      <p class="pista">Investigación y guion usan tu plan de Claude; la voz es la tuya (clonada en tu compu con tarjeta NVIDIA) o, si no la prendes, Jorge de Azure; el video lo hacen tus compus (o el servidor si no hay).</p></section>
     <section class="tarjeta"><h3>Siguen</h3><ul class="lista" id="temas"></ul></section>
     <section class="tarjeta" id="reedicion" hidden><h3>🔁 Estilo nuevo</h3><div id="reed"></div></section>
     <section class="tarjeta"><h3>Casos cerrados</h3><ul class="lista" id="hechos"></ul></section>
@@ -144,9 +152,110 @@
       ${puede.has(x.id) ? `<button type="button" data-a="reeditar" data-caso="${esc(x.id)}" title="Rehacer con el estilo nuevo">🔁</button>` : ""}</span></li>`).join("")
       : `<li><span class="pista">Todavía ninguno: el primero sale en cuanto termine el caso de arriba.</span></li>`;
   }
+  // ---------- 🎙️ tu voz ----------
+  const PARRAFOS = [
+    "Hola, soy Miguel, de Apps que sí pagan. Hoy vamos a abrir un nuevo expediente: una marca que estaba en todas partes, que todo mundo conocía, y que un día, de la nada, desapareció. ¿Qué fue lo que pasó? ¿Quién la mató?",
+    "Todo empezó en 1985. Dos amigos, una idea y muy poco dinero. En apenas diez años ya vendían más de mil millones de dólares al año, tenían tiendas en cuarenta países y su logotipo salía en la tele todas las noches. Parecía imposible que algo así se viniera abajo.",
+    "Pero las señales estaban ahí. Los clientes empezaron a quejarse, la competencia se movió más rápido y los directivos tomaron una decisión que, vista hoy, no tiene ningún sentido. ¡Nadie lo vio venir! Y cuando por fin reaccionaron, ya era demasiado tarde.",
+    "Entonces, ¿fue la competencia? ¿Fue el internet? ¿O fueron ellos mismos? Quédate hasta el final, porque la respuesta te va a sorprender. Y si te gustan estas historias, suscríbete: cada semana abrimos un caso nuevo.",
+  ];
+  let grab = null, subiendo = false, avisoVoz = "", regrabando = false;
+  const leer = () => `<div class="leer" tabindex="0" aria-label="Párrafos para leer">${PARRAFOS.map((x) => `<p>${esc(x)}</p>`).join("")}</div>`;
+  function pintarVoz() {
+    if (grab || subiendo || [...document.querySelectorAll("#voz audio")].some((a) => !a.paused)) return;
+    const v = d.mi_voz || {};
+    const subir = `<label class="pista">¿No te deja usar el micrófono? Graba una nota de voz en tu cel leyendo lo mismo y súbela:
+      <input type="file" id="voz-archivo" accept="audio/*,.m4a,.webm,.ogg,.wav,.mp3"></label>`;
+    const compu = d.compus_voz > 0 ? `<span class="chip ok">✔ Tu compu con tarjeta NVIDIA está lista</span>`
+      : `<span class="chip no">✖ Prende tu compu con tarjeta NVIDIA (la que edita) para hacer tu voz</span>`;
+    let h = avisoVoz ? `<p class="aviso">${esc(avisoVoz)}</p>` : "";
+    if (!v.grabada || regrabando) {
+      h += `<p class="pista">Lee estos 4 párrafos en voz alta (~2 min), tranquilo y con tu tono de siempre, en un cuarto sin eco ni ruido. Con eso tu compu aprende tu voz y narra los videos de ¿Quién MATÓ a…?</p>
+        ${leer()}<div class="fila"><button type="button" class="am" data-v="grabar">🎙️ Grabar mi voz</button></div>${subir}`;
+    } else if (v.probando) {
+      h += `<p>⏳ Haciendo tu audio de prueba en tu compu…${v.avance ? ` ${Math.round(v.avance * 100)} %` : ""}</p>
+        <p class="pista">${esc(v.detalle || "La primera vez instala el clonador (~10–20 min). Las siguientes, 1–2 min.")}</p>${compu}`;
+    } else if (v.activa) {
+      h += `<p>✅ <b>Los videos ya salen con TU voz.</b> Los que no se han publicado se rehacen con ella (los programados, con la misma fecha).</p>
+        ${v.prueba ? `<audio controls preload="none" src="/quienmato-archivo/mi_voz/prueba.mp3?v=${esc(v.prueba_en || "")}"></audio>` : ""}${compu}
+        <div class="fila"><button type="button" data-v="voz_no_usar">↩︎ Volver a la voz de Jorge</button><button type="button" data-v="regrabar">🎙️ Grabar otra vez</button></div>`;
+    } else {
+      h += v.error ? `<p class="aviso">⚠️ ${esc(v.error)}</p>` : "";
+      h += v.prueba ? `<p><b>Así suenas leyendo un guion:</b></p>
+          ${v.texto_prueba ? `<p class="pista">«${esc(v.texto_prueba)}»</p>` : ""}
+          <audio controls preload="none" src="/quienmato-archivo/mi_voz/prueba.mp3?v=${esc(v.prueba_en || "")}"></audio>
+          <p class="pista">¿Te gusta? Desde ahí, cada video se narra con tu voz (y los que no han salido se rehacen con ella).</p>
+          <div class="fila"><button type="button" class="am" data-v="voz_usar">✅ Usar mi voz en los videos</button>
+            <button type="button" data-v="voz_prueba">🔁 Otra prueba</button><button type="button" data-v="regrabar">🎙️ Grabar otra vez</button></div>`
+        : `<p class="pista">Ya tengo tu grabación (${esc(v.duracion || "?")} s). Falta el audio de prueba.</p>${compu}
+          <div class="fila"><button type="button" class="am" data-v="voz_prueba">🎧 Hacer audio de prueba</button><button type="button" data-v="regrabar">🎙️ Grabar otra vez</button></div>`;
+    }
+    $("#voz").innerHTML = h;
+  }
+  async function subirVoz(blob, nombre) {
+    subiendo = true;
+    $("#voz").innerHTML = `<p>⏳ Subiendo tu grabación…</p>`;
+    try {
+      const r = await fetch(`/api/quienmato/voz?nombre=${encodeURIComponent(nombre)}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: blob });
+      const j = await r.json().catch(() => ({}));
+      avisoVoz = r.ok ? "" : (j.error || `Error ${r.status}`);
+      if (r.ok) regrabando = false;
+    } catch (err) { avisoVoz = "No se pudo subir: " + err.message; }
+    subiendo = false;
+    cargar();
+  }
+  async function grabar() {
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+      avisoVoz = "Este navegador no deja grabar aquí (pasa si la página no es https). Usa la opción de subir una nota de voz del cel.";
+      return pintarVoz();
+    }
+    let flujo;
+    try { flujo = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: false, channelCount: 1 } }); }
+    catch (err) { avisoVoz = "No me dieron permiso del micrófono. Dale «Permitir» arriba en el navegador, o sube una nota de voz del cel."; return pintarVoz(); }
+    const tipo = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4"].find((t) => MediaRecorder.isTypeSupported(t)) || "";
+    const rec = new MediaRecorder(flujo, tipo ? { mimeType: tipo, audioBitsPerSecond: 128000 } : {});
+    const trozos = [];
+    rec.ondataavailable = (e) => e.data.size && trozos.push(e.data);
+    rec.onstop = () => {
+      flujo.getTracks().forEach((t) => t.stop());
+      clearInterval(grab.reloj);
+      const segundos = (Date.now() - grab.inicio) / 1000;
+      grab = null;
+      if (segundos < 30) { avisoVoz = `Grabaste ${Math.round(segundos)} s: lee los 4 párrafos completos (mínimo 30 s).`; return pintarVoz(); }
+      const ext = (rec.mimeType || tipo).includes("mp4") ? "m4a" : (rec.mimeType || tipo).includes("ogg") ? "ogg" : "webm";
+      subirVoz(new Blob(trozos, { type: rec.mimeType || tipo }), `voz.${ext}`);
+    };
+    rec.start(1000);
+    avisoVoz = "";
+    grab = { rec, inicio: Date.now() };
+    $("#voz").innerHTML = `<p class="grabando" id="voz-reloj" aria-live="off">Grabando 0:00</p>${leer()}
+      <div class="fila"><button type="button" class="am" data-v="detener">⏹ Ya terminé</button><button type="button" data-v="cancelar">Cancelar</button></div>`;
+    grab.reloj = setInterval(() => {
+      const s = Math.floor((Date.now() - grab.inicio) / 1000);
+      $("#voz-reloj").textContent = `Grabando ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    }, 500);
+  }
+  document.addEventListener("change", (e) => {
+    if (e.target.id !== "voz-archivo" || !e.target.files[0]) return;
+    const f = e.target.files[0];
+    subirVoz(f, f.name || "voz.m4a");
+  });
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("button[data-v]");
+    if (!b) return;
+    const v = b.dataset.v;
+    if (v === "grabar") return grabar();
+    if (v === "detener") return grab && grab.rec.stop();
+    if (v === "cancelar") { if (grab) { grab.rec.onstop = null; grab.rec.stream.getTracks().forEach((t) => t.stop()); clearInterval(grab.reloj); grab = null; } return pintarVoz(); }
+    if (v === "regrabar") { regrabando = true; avisoVoz = ""; return pintarVoz(); }
+    if (v === "voz_usar" && !confirm("¿Usar tu voz? Los videos que no se han publicado se rehacen con ella (los programados, con la misma fecha; el viejo se borra de YouTube).")) return;
+    b.disabled = true;
+    try { await api({ accion: v }); avisoVoz = ""; } catch (err) { avisoVoz = err.message; }
+    cargar();
+  });
   async function cargar() {
-    if ([...document.querySelectorAll("video")].some((v) => !v.paused)) return;
-    try { d = await api(); pintar(); } catch (err) { $("#aviso").hidden = false; $("#aviso").textContent = err.message; }
+    if ([...document.querySelectorAll("video, audio")].some((v) => !v.paused)) return;
+    try { d = await api(); pintar(); pintarVoz(); } catch (err) { $("#aviso").hidden = false; $("#aviso").textContent = err.message; }
   }
   document.addEventListener("click", async (e) => {
     const b = e.target.closest("button");

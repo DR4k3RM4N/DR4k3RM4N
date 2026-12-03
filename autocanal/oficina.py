@@ -2810,6 +2810,36 @@ def crear_servidor(oficina: Oficina, puerto: int, host: str = "127.0.0.1") -> Th
             except Exception as exc:  # noqa: BLE001
                 return self._json({"error": f"No pude leer el paquete: {str(exc)[:200]}"}, 500)
 
+        def _subir_mi_voz(self):
+            """🎙️ Tu grabación leyendo los párrafos (para clonar tu voz en ¿Quién MATÓ a…?)."""
+            from agentes import quienmato
+            if "application/octet-stream" not in self.headers.get("Content-Type", ""):
+                return self._json({"error": "tipo no permitido"}, 403)
+            origen = self.headers.get("Origin")
+            if origen and urlparse(origen).netloc != self.headers.get("Host"):
+                return self._json({"error": "origen no permitido"}, 403)
+            ext = Path(parse_qs(urlparse(self.path).query).get("nombre", ["voz.webm"])[0]).suffix.lower()
+            if ext not in quienmato.EXT_GRABACION:
+                return self._json({"error": "Sube un audio (.webm, .ogg, .m4a, .wav o .mp3)."}, 400)
+            largo = int(self.headers.get("Content-Length") or 0)
+            if largo <= 0 or largo > 60 * 1024 * 1024:
+                return self._json({"error": "La grabación debe pesar menos de 60 MB."}, 400)
+            quienmato.MI_VOZ.mkdir(parents=True, exist_ok=True)
+            destino = quienmato.MI_VOZ / f"subida_{uuid.uuid4().hex[:8]}{ext}"
+            restante = largo
+            with open(destino, "wb") as f:
+                while restante > 0:
+                    trozo = self.rfile.read(min(1024 * 1024, restante))
+                    if not trozo:
+                        break
+                    f.write(trozo)
+                    restante -= len(trozo)
+            if restante:
+                destino.unlink(missing_ok=True)
+                return self._json({"error": "La subida se cortó; inténtalo otra vez."}, 400)
+            r = quienmato.guardar_grabacion(destino)
+            return self._json(r, 400 if r.get("error") else 200)
+
         def _subir_tampico(self):
             """🌮 Un video o foto para publicar en Tampiqueando (Facebook, Instagram y TikTok)."""
             from agentes import tampico
@@ -3218,6 +3248,8 @@ def crear_servidor(oficina: Oficina, puerto: int, host: str = "127.0.0.1") -> Th
                 return self._subir_grabacion()
             if urlparse(self.path).path == "/api/chat/video":
                 return self._subir_video_chat()
+            if urlparse(self.path).path == "/api/quienmato/voz":
+                return self._subir_mi_voz()
             if urlparse(self.path).path == "/api/tampico/subir":
                 return self._subir_tampico()
             if urlparse(self.path).path == "/api/expedientes/importar":
