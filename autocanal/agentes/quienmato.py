@@ -449,7 +449,8 @@ def _texto_prueba() -> str:
     return PRUEBA_FIJA
 
 
-def probar_mi_voz() -> dict:
+def probar_mi_voz(todas: bool = False) -> dict:
+    """Audio de prueba: solo con la versión que elegiste (rápido) o con las 3 para comparar."""
     if not (MI_VOZ / "muestra.wav").exists():
         return {"error": "Primero graba tu voz."}
     v = estado().get("mi_voz") or {}
@@ -463,6 +464,8 @@ def probar_mi_voz() -> dict:
             pass
     texto = _texto_prueba()
     turno = uuid.uuid4().hex[:8]
+    elegida = v.get("elegida")
+    versiones = AJUSTES_VOZ if todas or elegida not in AJUSTES_VOZ else {elegida: AJUSTES_VOZ[elegida]}
     _poner_mi_voz(probando=True, probando_desde=time.time(), error=None, texto_prueba=texto, avance=0, detalle="", turno=turno, tid=None)
 
     def mio() -> bool:
@@ -471,19 +474,22 @@ def probar_mi_voz() -> dict:
     def hacer():
         try:
             if DEMO:
-                for k in AJUSTES_VOZ:
+                for k in versiones:
                     _silencio(MI_VOZ / f"prueba_{k}.mp3", 6)
             else:
                 salida = MI_VOZ / f"prueba-{turno}"
                 trabajos = [{"nombre": f"prueba_{k}", "texto": texto, **{x: a[x] for x in ("exageracion", "cfg", "velocidad")}}
-                            for k, a in AJUSTES_VOZ.items()]
-                audios = _voz_compu(trabajos, salida, "🎙️ Prueba de tu voz (3 versiones)",
+                            for k, a in versiones.items()]
+                audios = _voz_compu(trabajos, salida, f"🎙️ Prueba de tu voz ({len(trabajos)} versión(es))",
                                     lambda txt, a: mio() and _poner_mi_voz(detalle=txt, avance=a),
                                     lambda tid: _poner_mi_voz(tid=tid))
                 for nombre, f in audios.items():
                     f.replace(MI_VOZ / f"{nombre}.mp3")
                 shutil.rmtree(salida, ignore_errors=True)
             if mio():
+                for k in AJUSTES_VOZ:  # las versiones que no se rehicieron ya son viejas
+                    if k not in versiones:
+                        (MI_VOZ / f"prueba_{k}.mp3").unlink(missing_ok=True)
                 _poner_mi_voz(probando=False, error=None, prueba_en=time.time(), tid=None)
         except InterruptedError:
             shutil.rmtree(MI_VOZ / f"prueba-{turno}", ignore_errors=True)
@@ -1660,7 +1666,7 @@ def accion(d: dict) -> dict:
         vuelta()
         return {"ok": True, "reeditar": [f"#{x['numero']} {x['marca']}" for x in hechos]}
     elif a == "voz_prueba":
-        return probar_mi_voz()
+        return probar_mi_voz(todas=bool(d.get("todas")))
     elif a == "voz_usar":
         if not mi_voz()["prueba"]:
             return {"error": "Primero oye el audio de prueba."}

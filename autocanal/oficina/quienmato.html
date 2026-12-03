@@ -188,7 +188,7 @@
     } else if (v.activa) {
       h += `<p>✅ <b>Los videos ya salen con TU voz.</b> Los que no se han publicado se rehacen con ella (los programados, con la misma fecha).</p>
         ${v.prueba ? lista(true) : ""}${compu}
-        <div class="fila"><button type="button" data-v="voz_prueba">🔁 Otra prueba</button><button type="button" data-v="voz_no_usar">↩︎ Volver a la voz de Jorge</button><button type="button" data-v="regrabar">🎙️ Grabar otra vez</button></div>`;
+        <div class="fila"><button type="button" data-v="voz_prueba">🔁 Otra prueba</button>${vers.length < 3 ? `<button type="button" data-v="voz_prueba" data-todas="1">🎚️ Probar las 3 versiones</button>` : ""}<button type="button" data-v="voz_no_usar">↩︎ Volver a la voz de Jorge</button><button type="button" data-v="regrabar">🎙️ Grabar otra vez</button></div>`;
     } else {
       h += v.error ? `<p class="aviso">⚠️ ${esc(v.error)}</p>` : "";
       h += v.prueba ? `<p><b>Así suenas leyendo un guion${vers.length > 1 ? ` (${vers.length} versiones)` : ""}:</b></p>
@@ -261,7 +261,7 @@
     if (v === "voz_usar" && (d.mi_voz || {}).activa && !confirm("¿Cambiar a esta versión? Lo que no se ha publicado se rehace con ella.")) return;
     if (v === "voz_usar" && !(d.mi_voz || {}).activa && !confirm("¿Usar tu voz? Los videos que no se han publicado se rehacen con ella (los programados, con la misma fecha; el viejo se borra de YouTube).")) return;
     b.disabled = true;
-    try { await api({ accion: v, version: b.dataset.version || "" }); avisoVoz = ""; } catch (err) { avisoVoz = err.message; }
+    try { await api({ accion: v, version: b.dataset.version || "", todas: !!b.dataset.todas }); avisoVoz = ""; } catch (err) { avisoVoz = err.message; }
     cargar();
   });
   async function cargar() {

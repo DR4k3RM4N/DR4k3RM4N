@@ -3,7 +3,10 @@ monetizados). Corre en su propio entorno de Python (voz_venv) para no chocar con
 
 Uso: python voz_clon.py MUESTRA.wav TRABAJOS.json CARPETA_SALIDA
 TRABAJOS.json = [{"nombre": "escena_01", "texto": "…"}, …] → CARPETA_SALIDA/escena_01.wav …
-Imprime «AVANCE hechos total» para que la sala vea cómo va."""
+Imprime «AVANCE hechos total» para que la sala vea cómo va.
+
+⚡ python voz_clon.py --servidor: se queda prendido con el modelo cargado (no vuelve a cargar 3 GB en cada trabajo).
+Lee un trabajo por línea en la entrada: {"muestra": …, "trabajos": …, "salida": …} y contesta «LISTO» o «FALLO …»."""
 from __future__ import annotations
 
 import json
@@ -96,32 +99,70 @@ def recortar(wav, sr: int):
     return wav[..., ini:fin]
 
 
-def main() -> None:
-    import torch
-    import torchaudio as ta
-    from chatterbox.mtl_tts import ChatterboxMultilingualTTS
+class Narrador:
+    """El modelo cargado una vez, y tu voz «aprendida» una vez por muestra (no en cada frase)."""
 
+    def __init__(self):
+        import torch
+        from chatterbox.mtl_tts import ChatterboxMultilingualTTS
+        self.torch = torch
+        dispositivo = "cuda" if torch.cuda.is_available() else "cpu"
+        tarjeta = torch.cuda.get_device_name(0) if dispositivo == "cuda" else "sin tarjeta (lento)"
+        print(f"ETAPA Cargando el modelo de voz en {tarjeta} (la primera vez lo baja: ~3 GB)", flush=True)
+        self.modelo = ChatterboxMultilingualTTS.from_pretrained(device=dispositivo)
+        self.huella = None
+
+    def _preparar(self, muestra: Path, exageracion: float) -> bool:
+        import hashlib
+        huella = (hashlib.md5(muestra.read_bytes()).hexdigest(), exageracion)
+        if huella == self.huella:
+            return True
+        try:
+            self.modelo.prepare_conditionals(str(muestra), exaggeration=exageracion)
+            self.huella = huella
+            return True
+        except (AttributeError, TypeError):  # versión de Chatterbox sin esa función: se pasa la muestra en cada frase
+            return False
+
+    def narrar(self, muestra: Path, trabajos: list, salida: Path) -> None:
+        import torchaudio as ta
+        torch, modelo = self.torch, self.modelo
+        salida.mkdir(parents=True, exist_ok=True)
+        total = sum(len(trozos(numeros_a_palabras(t["texto"]))) for t in trabajos) or 1
+        hechos = 0
+        print(f"AVANCE 0 {total}", flush=True)
+        for t in trabajos:
+            exa, cfg = float(t.get("exageracion", 0.5)), float(t.get("cfg", 0.5))
+            lista = self._preparar(muestra, exa)
+            partes = []
+            for frase in trozos(numeros_a_palabras(t["texto"])):
+                with torch.inference_mode():
+                    wav = modelo.generate(frase, language_id="es", audio_prompt_path=None if lista else str(muestra),
+                                          exaggeration=exa, cfg_weight=cfg)
+                wav = recortar(wav if wav.dim() == 2 else wav.unsqueeze(0), modelo.sr)
+                partes += [wav.cpu(), torch.zeros(1, int(modelo.sr * PAUSA.get(frase[-1], 0.15)))]
+                hechos += 1
+                print(f"AVANCE {hechos} {total}", flush=True)
+            if partes:
+                ta.save(str(salida / f"{t['nombre']}.wav"), torch.cat(partes, dim=1), modelo.sr)
+
+
+def main() -> None:
+    if sys.argv[1:] == ["--servidor"]:
+        narrador = Narrador()
+        print("PRENDIDO", flush=True)
+        for linea in sys.stdin:
+            if not linea.strip():
+                continue
+            try:
+                j = json.loads(linea)
+                narrador.narrar(Path(j["muestra"]), j["trabajos"], Path(j["salida"]))
+                print("LISTO", flush=True)
+            except Exception as exc:  # noqa: BLE001 — avisa y sigue prendido para el siguiente
+                print(f"FALLO {type(exc).__name__}: {str(exc)[:300]}".replace("\n", " "), flush=True)
+        return
     muestra, trabajos, salida = Path(sys.argv[1]), json.loads(Path(sys.argv[2]).read_text(encoding="utf-8")), Path(sys.argv[3])
-    salida.mkdir(parents=True, exist_ok=True)
-    dispositivo = "cuda" if torch.cuda.is_available() else "cpu"
-    tarjeta = torch.cuda.get_device_name(0) if dispositivo == "cuda" else "sin tarjeta (lento)"
-    print(f"ETAPA Cargando el modelo de voz en {tarjeta} (la primera vez lo baja: ~3 GB)", flush=True)
-    modelo = ChatterboxMultilingualTTS.from_pretrained(device=dispositivo)
-    total = sum(len(trozos(numeros_a_palabras(t["texto"]))) for t in trabajos) or 1
-    hechos = 0
-    print(f"AVANCE 0 {total}", flush=True)
-    for t in trabajos:
-        partes = []
-        for frase in trozos(numeros_a_palabras(t["texto"])):
-            wav = modelo.generate(frase, language_id="es", audio_prompt_path=str(muestra),
-                                  exaggeration=float(t.get("exageracion", 0.5)), cfg_weight=float(t.get("cfg", 0.5)))
-            wav = recortar(wav if wav.dim() == 2 else wav.unsqueeze(0), modelo.sr)
-            silencio = torch.zeros(1, int(modelo.sr * PAUSA.get(frase[-1], 0.15)))
-            partes += [wav.cpu(), silencio]
-            hechos += 1
-            print(f"AVANCE {hechos} {total}", flush=True)
-        if partes:
-            ta.save(str(salida / f"{t['nombre']}.wav"), torch.cat(partes, dim=1), modelo.sr)
+    Narrador().narrar(muestra, trabajos, salida)
     print("LISTO", flush=True)
 
 

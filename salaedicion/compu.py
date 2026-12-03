@@ -927,6 +927,99 @@ def _python_voz(avance=None) -> Path:
     return py
 
 
+class FalloVoz(RuntimeError):
+    pass
+
+
+class Narrador:
+    """⚡ El clonador se queda prendido con el modelo cargado entre trabajos (cargarlo cuesta ~1 min y 3 GB).
+    Si pasa 15 min sin narrar nada, se apaga solo para dejarle la tarjeta libre a los videos."""
+    LIBRE_MAX = 15 * 60
+
+    def __init__(self):
+        self.proc = None
+        self.lock = threading.Lock()
+        self.ultimo = time.time()
+        threading.Thread(target=self._vigilar, daemon=True).start()
+
+    def _vigilar(self) -> None:
+        while True:
+            time.sleep(60)
+            if self.proc and time.time() - self.ultimo > self.LIBRE_MAX and self.lock.acquire(blocking=False):
+                try:
+                    if self.proc and time.time() - self.ultimo > self.LIBRE_MAX:
+                        log("🎙️ Apago el clonador de voz (15 min sin usarse): la tarjeta queda libre.")
+                        self._apagar()
+                finally:
+                    self.lock.release()
+
+    def _apagar(self) -> None:
+        if self.proc:
+            try:
+                self.proc.kill()
+            except OSError:
+                pass
+        self.proc = None
+
+    def _prender(self, py: Path, avance) -> None:
+        if self.proc and self.proc.poll() is None:
+            return
+        entorno = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
+        self.proc = subprocess.Popen([str(py), str(AQUI / "voz_clon.py"), "--servidor"], stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                                     errors="replace", env=entorno, creationflags=0x08000000 if WINDOWS else 0)
+        self._leer(avance, "PRENDIDO")
+
+    def _leer(self, avance, fin: str) -> None:
+        ultimas = []
+        while True:
+            linea = self.proc.stdout.readline()
+            if not linea:  # se cerró
+                self._apagar()
+                raise RuntimeError("El clonador de voz se cerró: " + " | ".join(ultimas)[-400:])
+            linea = linea.strip()
+            ultimas = (ultimas + [linea])[-12:]
+            if linea == fin:
+                return
+            if linea.startswith("FALLO "):
+                raise FalloVoz("El clonador de voz falló: " + linea[6:])
+            if linea.startswith("ETAPA "):
+                log("🎙️ " + linea[6:])
+                avance("🎙️ " + linea[6:], 0.05)
+            elif linea.startswith("Traceback") or "Error" in linea[:40]:
+                log("🎙️ " + linea[:300])
+            elif linea.startswith("AVANCE "):
+                _, hechos, total = linea.split()
+                avance(f"🎙️ Narrando con tu voz ({hechos} de {total} pedazos)", 0.05 + 0.85 * int(hechos) / max(1, int(total)))
+
+    def narrar(self, py: Path, muestra: Path, textos: list, salida: Path, avance) -> None:
+        with self.lock:
+            self.ultimo = time.time()
+            try:
+                self._prender(py, avance)
+                self.proc.stdin.write(json.dumps({"muestra": str(muestra), "trabajos": textos, "salida": str(salida)},
+                                                 ensure_ascii=False) + "\n")
+                self.proc.stdin.flush()
+                self._leer(avance, "LISTO")
+            except InterruptedError:  # cancelado desde la oficina
+                self._apagar()
+                raise
+            except (OSError, ValueError) as exc:
+                self._apagar()
+                raise RuntimeError(f"El clonador de voz se cerró ({exc})") from exc
+            except FalloVoz:
+                raise  # el clonador sigue sano y prendido
+            except BaseException:  # cancelado o falló a la mitad: se apaga para no revolver con el siguiente trabajo
+                if self.proc and self.proc.poll() is None:
+                    self._apagar()
+                raise
+            finally:
+                self.ultimo = time.time()
+
+
+_NARRADOR = Narrador()
+
+
 def voz_clon(of: "Oficina", t: dict, temporal: Path, avance) -> None:
     """🎙️ Narra los textos con la voz clonada de Miguel y regresa un .mp3 por texto."""
     textos = [x for x in t["parametros"].get("textos") or [] if re.fullmatch(r"[\w-]{1,40}", str(x.get("nombre", "")))]
@@ -937,27 +1030,8 @@ def voz_clon(of: "Oficina", t: dict, temporal: Path, avance) -> None:
     temporal.mkdir(parents=True, exist_ok=True)
     muestra = temporal / "muestra.wav"
     of.bajar(t["id"], 0, muestra)
-    (temporal / "trabajos.json").write_text(json.dumps(textos, ensure_ascii=False), encoding="utf-8")
     salida = temporal / "voz"
-    entorno = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
-    proceso = subprocess.Popen([str(py), str(AQUI / "voz_clon.py"), str(muestra), str(temporal / "trabajos.json"), str(salida)],
-                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
-                               env=entorno, creationflags=0x08000000 if WINDOWS else 0)
-    ultimas = []
-    for linea in proceso.stdout:
-        linea = linea.strip()
-        ultimas = (ultimas + [linea])[-12:]
-        if linea.startswith("ETAPA "):
-            log("🎙️ " + linea[6:])
-            avance("🎙️ " + linea[6:], 0.05)
-        elif linea.startswith("Traceback") or "Error" in linea[:40]:
-            log("🎙️ " + linea[:300])
-        if linea.startswith("AVANCE "):
-            _, hechos, total = linea.split()
-            avance(f"🎙️ Narrando con tu voz ({hechos} de {total} frases)", 0.05 + 0.85 * int(hechos) / max(1, int(total)))
-    proceso.wait()
-    if proceso.returncode:
-        raise RuntimeError("El clonador de voz falló: " + " | ".join(ultimas)[-400:])
+    _NARRADOR.narrar(py, muestra, textos, salida, avance)
     for x in textos:
         wav, mp3 = salida / f"{x['nombre']}.wav", salida / f"{x['nombre']}.mp3"
         if not wav.exists():
@@ -1428,19 +1502,23 @@ def trabajar() -> None:
     # 🖥️ varios videos a la vez: cuántos aguanta esta compu (SALA_A_LA_VEZ en el .env de la compu manda)
     capacidad = int(os.environ.get("SALA_A_LA_VEZ") or 0) or (3 if con_nvenc else 2 if (os.cpu_count() or 4) >= 12 else 1)
     corriendo: dict = {}  # id del trabajo → hilo
+    tipo_de: dict = {}  # id del trabajo → tipo
     os.environ["SALA_CAPACIDAD"] = str(capacidad)  # Remotion reparte los núcleos entre los videos a la vez
     log(f"Esta compu edita hasta {capacidad} video(s) a la vez.")
 
     def libres() -> int:
         for tid in [k for k, h in corriendo.items() if not h.is_alive()]:
             corriendo.pop(tid, None)
+            tipo_de.pop(tid, None)
+        if "voz_clon" in tipo_de.values():
+            return 0  # 🎙️ mientras narra tu voz, la tarjeta es para ella: no agarra ediciones nuevas (las que van siguen)
         return max(0, capacidad - len(corriendo))
 
     def arrancar(t: dict) -> None:
         if t["id"] in corriendo:
             return
         hilo = threading.Thread(target=hacer, args=(Oficina(cfg["servidor"], cfg["token"]), t), daemon=True)
-        corriendo[t["id"]] = hilo
+        corriendo[t["id"]], tipo_de[t["id"]] = hilo, t.get("tipo")
         hilo.start()
 
     espera, revisado = 5, time.time()

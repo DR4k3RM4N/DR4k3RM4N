@@ -425,7 +425,7 @@ class Sala(Aprendizaje, Proyectos):
             def sirve(t: dict) -> bool:
                 if c["id"] in (t.get("evitar") or []):
                     return False
-                if enfoque and t["tipo"] != "probar_app" and categoria(t) != enfoque:
+                if enfoque and t["tipo"] not in ("probar_app", "voz_clon") and categoria(t) != enfoque:
                     return False  # 🎯 enfoque: solo la categoría elegida usa las máquinas (lo demás espera)
                 if c.get("interno") and not t.get("fija") and time.time() - t["creado"] < ESPERA_SERVIDOR and any(
                         self.viva(o) and not o.get("interno") and t["tipo"] in (o.get("tipos") or []) for o in self.compus.values()):
@@ -439,9 +439,19 @@ class Sala(Aprendizaje, Proyectos):
                 c["capacidad"] = cap
                 activos = [x for x in (c.get("activos") or []) if activo(self.trabajos.get(x))]
                 libres = min(cap - len(activos), int(d.get("libres", cap)))
-                for t in sorted(self.trabajos.values(), key=lambda t: (rango(t), t["creado"])):  # 🎯 primero lo prioritario
+                orden = sorted(self.trabajos.values(), key=lambda t: (rango(t), t["creado"]))
+                if not any((self.trabajos.get(x) or {}).get("tipo") == "voz_clon" for x in activos):
+                    voz = next((t for t in orden if t["tipo"] == "voz_clon" and sirve(t)), None)
+                    if voz:  # 🎙️ tu voz va primero y no espera lugar: tarda minutos y luego la compu sigue con lo suyo
+                        voz.update(estado="asignado", compu=c["id"], slot=c["slot"], inicio=time.time(), paso="Preparando tu voz")
+                        activos.append(voz["id"])
+                if any((self.trabajos.get(x) or {}).get("tipo") == "voz_clon" for x in activos):
+                    libres = 0  # mientras narra, nada nuevo en esa compu
+                for t in orden:  # 🎯 primero lo prioritario
                     if libres <= 0:
                         break
+                    if t["tipo"] == "voz_clon":
+                        continue  # una voz a la vez por compu (la de arriba)
                     if sirve(t):
                         t.update(estado="asignado", compu=c["id"], slot=c["slot"], inicio=time.time(), paso="Bajando tus clips")
                         activos.append(t["id"])
