@@ -186,7 +186,7 @@
         <p class="pista">${esc(v.detalle || "La primera vez instala el clonador (~10–20 min). Las siguientes, 1–2 min.")}</p>${compu}
         ${d.ahora - (v.probando_desde || d.ahora) > 300 ? `<div class="fila"><button type="button" data-v="voz_prueba">🔁 Se atoró: volver a intentar</button></div>` : ""}`;
     } else if (v.activa) {
-      h += `<p>✅ <b>Los videos ya salen con TU voz.</b> Los que no se han publicado se rehacen con ella (los programados, con la misma fecha).</p>
+      h += `${v.calidad_texto ? `<p class="pista">${esc(v.calidad_texto)} (en la última prueba)</p>` : ""}<p>✅ <b>Los videos ya salen con TU voz.</b> Los que no se han publicado se rehacen con ella (los programados, con la misma fecha).</p>
         ${v.prueba ? lista(true) : ""}${compu}
         <div class="fila"><button type="button" data-v="voz_prueba">🔁 Otra prueba</button>${vers.length < 3 ? `<button type="button" data-v="voz_prueba" data-todas="1">🎚️ Probar las 3 versiones</button>` : ""}<button type="button" data-v="voz_no_usar">↩︎ Volver a la voz de Jorge</button><button type="button" data-v="regrabar">🎙️ Grabar otra vez</button></div>`;
     } else {

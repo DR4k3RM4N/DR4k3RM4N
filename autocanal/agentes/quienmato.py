@@ -338,11 +338,12 @@ PRUEBA_FIJA = ("En los noventa, esta marca estaba en todas las casas de México.
 
 
 # 🎚️ las 3 versiones de la prueba (tú eliges cuál suena mejor). exageracion = energía; cfg bajo = más suelto y rápido
-AJUSTES_VOZ = {
-    "a": {"nombre": "Natural", "exageracion": 0.5, "cfg": 0.4, "velocidad": 1.05},
-    "b": {"nombre": "Fluida", "exageracion": 0.6, "cfg": 0.3, "velocidad": 1.08},
-    "c": {"nombre": "Con más energía", "exageracion": 0.8, "cfg": 0.3, "velocidad": 1.1},
+AJUSTES_VOZ = {  # 🔥 v3: más animadas (orden de Miguel)
+    "a": {"nombre": "Natural", "exageracion": 0.6, "cfg": 0.35, "velocidad": 1.06},
+    "b": {"nombre": "Fluida", "exageracion": 0.7, "cfg": 0.3, "velocidad": 1.08},
+    "c": {"nombre": "Con más energía", "exageracion": 0.85, "cfg": 0.3, "velocidad": 1.1},
 }
+VOZ_MARCA = "miguel-v3"  # súbele cuando cambien los ajustes o la limpieza: lo narrado antes se vuelve a narrar
 
 
 def _ajuste_voz() -> dict:
@@ -429,7 +430,7 @@ def _limpiar_muestra_vieja() -> None:
     if not _hacer_muestra():
         return
     for cid in estado()["casos"]:
-        if caso(cid).get("voz_de") == "miguel":
+        if caso(cid).get("voz_de") == VOZ_MARCA:
             _poner(cid, voz_de="miguel-con-ruido")  # pasar_a_mi_voz lo vuelve a narrar ya limpio
     print("  · quién mató: tu muestra de voz quedó limpia; rehago la prueba", flush=True)
     probar_mi_voz()
@@ -485,6 +486,9 @@ def probar_mi_voz(todas: bool = False) -> dict:
                                     lambda tid: _poner_mi_voz(tid=tid))
                 for nombre, f in audios.items():
                     f.replace(MI_VOZ / f"{nombre}.mp3")
+                q = _resumen_calidad(salida / "calidad.json")
+                if q and mio():
+                    _poner_mi_voz(calidad=q, calidad_texto=_texto_calidad(q))
                 shutil.rmtree(salida, ignore_errors=True)
             if mio():
                 for k in AJUSTES_VOZ:  # las versiones que no se rehicieron ya son viejas
@@ -499,6 +503,29 @@ def probar_mi_voz(todas: bool = False) -> dict:
                 _poner_mi_voz(probando=False, error=str(exc)[:300], tid=None)
     threading.Thread(target=hacer, daemon=True).start()
     return {"ok": True}
+
+
+def _resumen_calidad(f: Path) -> dict | None:
+    """🎧 Lo que oyó el revisor de tu compu: cuántos pedazos, cuántos rehizo y qué tan parecido quedó al guion."""
+    datos = _leer(f, None)
+    if not isinstance(datos, list) or not datos:
+        return None
+    par = [x["parecido"] for x in datos if isinstance(x.get("parecido"), (int, float))]
+    flojos = [x for x in datos if not x.get("bien")]
+    return {"pedazos": len(datos), "rehechos": sum(1 for x in datos if (x.get("intentos") or 1) > 1),
+            "parecido": round(sum(par) / len(par) * 100) if par else None, "flojos": len(flojos),
+            "ritmo": round(sum(x.get("ritmo") or 0 for x in datos) / len(datos), 2),
+            "peores": [{"frase": x.get("frase"), "oido": x.get("oido"), "puntos": x.get("puntos")}
+                       for x in sorted(flojos, key=lambda x: x.get("puntos") or 0)[:3]]}
+
+
+def _texto_calidad(q: dict | None) -> str:
+    if not q:
+        return ""
+    return (f"🎧 Revisé tu voz: {q['pedazos']} pedazos"
+            + (f", se entiende {q['parecido']} % igual al guion" if q.get("parecido") is not None else "")
+            + (f", rehice {q['rehechos']}" if q["rehechos"] else "")
+            + (f"; ⚠️ {q['flojos']} quedaron flojos" if q["flojos"] else " ✔"))
 
 
 def _voz_compu(textos: list[dict], salida: Path, etiqueta: str, avance=None, al_mandar=None) -> dict:
@@ -579,7 +606,7 @@ def pasar_a_mi_voz() -> list[str]:
     for cid in estado()["casos"]:
         c = caso(cid)
         pasos = (c or {}).get("pasos") or {}
-        if (not c or c.get("saltado") or c.get("hecho") or c.get("url") or c.get("voz_de") == "miguel"
+        if (not c or c.get("saltado") or c.get("hecho") or c.get("url") or c.get("voz_de") == VOZ_MARCA
                 or (pasos.get("voz") or {}).get("estado") != "listo"
                 or any((p or {}).get("estado") == "trabajando" for p in pasos.values())):
             continue  # los ya subidos van por la reedición; los que no tienen voz todavía la harán con la tuya
@@ -594,7 +621,7 @@ def paso_voz(cid: str, c: dict) -> None:
     vdir = carpeta(cid) / "voz"
     escenas = g.get("escenas") or []
     mia = voz_activa()
-    if mia and c.get("voz_de") != "miguel" and vdir.exists():
+    if mia and c.get("voz_de") != VOZ_MARCA and vdir.exists():
         _guardar_voz_vieja(cid)  # 🎙️ lo que hubiera con la voz de Jorge se aparta: todo el video va con tu voz
     vdir.mkdir(exist_ok=True)
     if mia:
@@ -615,9 +642,14 @@ def paso_voz(cid: str, c: dict) -> None:
                 if audios[f"escena_{i:02d}"] != mp3:
                     audios[f"escena_{i:02d}"].replace(mp3)
                 _escribir(vdir / f"escena_{i:02d}.palabras.json", _tiempos(_texto_escena(esc), _duracion(mp3)))
+            q = None if DEMO else _resumen_calidad(carpeta(cid) / "voz-salida" / "calidad.json")
+            if q:
+                _escribir(vdir / "calidad.json", q)
             shutil.rmtree(carpeta(cid) / "voz-salida", ignore_errors=True)
             _bitacora(cid, f"🎙️ Narrado con TU voz ({len(faltan)} escenas)")
-        _poner(cid, voz_de="miguel")
+            if q:
+                _bitacora(cid, _texto_calidad(q))
+        _poner(cid, voz_de=VOZ_MARCA)
         return
     hice = False
     for i, esc in enumerate(escenas, 1):
@@ -1150,7 +1182,7 @@ def reeditables() -> list[dict]:
         c = caso(cid)
         if not c or (c.get("reeditar") and not c.get("hecho")) or c.get("saltado") or not (carpeta(cid) / "video.mp4").exists():
             continue
-        if c.get("estilo_video") == ESTILO_VIDEO and (c.get("voz_de") == "miguel" or not voz_activa()):
+        if c.get("estilo_video") == ESTILO_VIDEO and (c.get("voz_de") == VOZ_MARCA or not voz_activa()):
             continue  # ya está hecho con el estilo de hoy (y con tu voz, si está prendida)
         if any((p or {}).get("estado") == "trabajando" for p in (c.get("pasos") or {}).values()):
             continue  # está a media chamba: se reedita cuando acabe
@@ -1176,7 +1208,7 @@ def marcar_reedicion(cid: str) -> bool:
     _poner(cid, reeditar={"url": c.get("url") or "", "programado": c.get("programado") or "", "desde": time.time()},
            url=None, hecho=None, tid=None, servidor=False)
     claves = ["video", "youtube"] if solo_voz else ["material", "video", "youtube"]
-    if voz_activa() and c.get("voz_de") != "miguel":  # 🎙️ y con tu voz
+    if voz_activa() and c.get("voz_de") != VOZ_MARCA:  # 🎙️ y con tu voz
         _guardar_voz_vieja(cid)
         claves.append("voz")
     for clave in claves:
@@ -1230,7 +1262,20 @@ def importar_programados_viejos() -> list[str]:
     return hechos
 
 
+ORDEN_PRENDER = "2026-12-03-noche-voz-animada"  # 🌙 Miguel se fue a dormir: que siga sola con todo
 ORDEN_REEDITAR = "2026-12-03-todo-lo-programado"  # 🔁 orden de Miguel: reeditar TODO lo programado de Quién mató (una sola vez)
+
+
+def _orden_prender() -> None:
+    """Una sola vez: prende la oficina y rehace la prueba de voz con los ajustes nuevos (lo demás lo hace el ciclo)."""
+    e = estado()
+    if DEMO or e.get("orden_prender") == ORDEN_PRENDER:
+        return
+    e["orden_prender"], e["activa"] = ORDEN_PRENDER, True
+    _guardar_estado(e)
+    print("  · quién mató: orden de Miguel → oficina prendida; todo lo programado se rehace con estilo nuevo y tu voz", flush=True)
+    if (MI_VOZ / "muestra.wav").exists():
+        probar_mi_voz()
 
 
 def _orden_reeditar() -> None:
@@ -1611,6 +1656,7 @@ def iniciar() -> None:
         _migrar_viejos()
         _limpiar_marcas()
         _orden_reeditar()
+        _orden_prender()
         try:
             _limpiar_muestra_vieja()
         except Exception as exc:  # noqa: BLE001
@@ -1676,7 +1722,7 @@ def accion(d: dict) -> dict:
         antes = estado().get("mi_voz") or {}
         if antes.get("activa") and elegida and elegida != antes.get("elegida"):  # cambió de versión: rehacer con la nueva
             for cid in estado()["casos"]:
-                if caso(cid).get("voz_de") == "miguel":
+                if caso(cid).get("voz_de") == VOZ_MARCA:
                     _poner(cid, voz_de="miguel-" + str(antes.get("elegida") or "b"))
         _poner_mi_voz(activa=True, **({"elegida": elegida} if elegida else {}))
         hechos = pasar_a_mi_voz()

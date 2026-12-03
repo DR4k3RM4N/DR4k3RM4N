@@ -988,6 +988,9 @@ class Narrador:
                 avance("🎙️ " + linea[6:], 0.05)
             elif linea.startswith("Traceback") or "Error" in linea[:40]:
                 log("🎙️ " + linea[:300])
+            elif linea.startswith("REHICE "):
+                _, nombre, veces, puntos = (linea.split() + ["", "", ""])[:4]
+                log(f"🎧 Se oía mal un pedazo de {nombre}: lo narré {veces} veces (quedó en {puntos})")
             elif linea.startswith("AVANCE "):
                 _, hechos, total = linea.split()
                 avance(f"🎙️ Narrando con tu voz ({hechos} de {total} pedazos)", 0.05 + 0.85 * int(hechos) / max(1, int(total)))
@@ -1041,6 +1044,8 @@ def voz_clon(of: "Oficina", t: dict, temporal: Path, avance) -> None:
                         "-ar", "44100", "-ac", "1", "-b:a", "128k", str(mp3)], check=True, timeout=600,
                        creationflags=0x08000000 if WINDOWS else 0)
         of.subir(t["id"], mp3)
+    if (salida / "calidad.json").exists():  # 🎧 lo que oyó el revisor (para la bitácora de la oficina)
+        of.subir(t["id"], salida / "calidad.json")
     avance("Listo", 1.0)
     of.post(f"terminar/{t['id']}", {"ok": True, "resultado": {"audios": len(textos)}})
     log(f"🎙️ Narré {len(textos)} texto(s) con tu voz.")

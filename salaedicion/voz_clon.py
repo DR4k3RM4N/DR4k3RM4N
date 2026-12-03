@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 MAX_TROZO = 280  # caracteres por pedazo: frases juntas suenan con entonación seguida (no robótica)
+INTENTOS = 3  # veces que se puede volver a narrar un pedazo que se oyó mal
 PAUSA = {".": 0.2, "?": 0.24, "!": 0.24, ",": 0.08, ";": 0.14, ":": 0.14, "…": 0.24}
 
 
@@ -99,6 +100,81 @@ def recortar(wav, sr: int):
     return wav[..., ini:fin]
 
 
+def _normal(texto: str) -> list[str]:
+    import unicodedata
+    t = unicodedata.normalize("NFKD", numeros_a_palabras(texto).lower())
+    t = "".join(c for c in t if not unicodedata.combining(c))
+    return re.findall(r"[a-zñ]+", t)
+
+
+def parecido(esperado: str, oido: str) -> float:
+    """0–1: qué tanto lo que se oye coincide con el guion (palabra por palabra)."""
+    import difflib
+    a, b = _normal(esperado), _normal(oido)
+    return difflib.SequenceMatcher(None, a, b).ratio() if a else 1.0
+
+
+def hueco_mas_largo(wav, sr: int) -> float:
+    """El silencio más largo DENTRO del pedazo (segundos): uno largo suena a que se trabó."""
+    import torch
+    x = wav.abs().squeeze(0)
+    ventana = int(sr * 0.05)
+    if x.numel() < ventana * 2:
+        return 0.0
+    energia = x[: x.numel() // ventana * ventana].reshape(-1, ventana).mean(dim=1)
+    callado = (energia < max(float(energia.max()) * 0.03, 1e-4)).int().tolist()
+    largo = actual = 0
+    for c in callado:
+        actual = actual + 1 if c else 0
+        largo = max(largo, actual)
+    return largo * 0.05
+
+
+class Oido:
+    """🎧 El «oído» que revisa cada pedazo: Whisper (en tu tarjeta) transcribe lo narrado y se compara con el guion.
+    Si no se pudo cargar, se revisa solo ritmo y silencios."""
+
+    def __init__(self, torch):
+        self.asr = None
+        try:
+            from transformers import pipeline
+            print("ETAPA Preparando el oído que revisa tu voz (la primera vez lo baja: ~1.6 GB)", flush=True)
+            self.asr = pipeline("automatic-speech-recognition", model="openai/whisper-large-v3-turbo",
+                                dtype=torch.float16 if torch.cuda.is_available() else torch.float32,
+                                device=0 if torch.cuda.is_available() else -1)
+        except Exception as exc:  # noqa: BLE001
+            print(f"ETAPA Sin oído para revisar ({type(exc).__name__}): reviso solo ritmo y silencios", flush=True)
+
+    def calificar(self, frase: str, wav, sr: int) -> dict:
+        dur = wav.shape[-1] / sr
+        palabras = len(_normal(frase)) or 1
+        r = {"ritmo": round(palabras / max(dur, 0.1), 2), "hueco": round(hueco_mas_largo(wav, sr), 2), "parecido": None}
+        if self.asr:
+            try:
+                oido = self.asr({"raw": wav.squeeze(0).numpy(), "sampling_rate": sr},
+                                generate_kwargs={"language": "spanish", "task": "transcribe"})["text"]
+                r["parecido"], r["oido"] = round(parecido(frase, oido), 3), oido[:300]
+            except Exception as exc:  # noqa: BLE001
+                print(f"Error del oído: {exc}"[:200], flush=True)
+        # puntos: lo que más pesa es que diga lo que dice el guion; luego que no se trabe ni vaya lento/acelerado
+        malo_ritmo = 0 if 1.7 <= r["ritmo"] <= 4.3 else 0.3
+        malo_hueco = 0 if r["hueco"] <= 0.9 else 0.3
+        r["puntos"] = round((r["parecido"] if r["parecido"] is not None else 1.0) - malo_ritmo - malo_hueco, 3)
+        r["bien"] = r["puntos"] >= 0.88
+        return r
+
+
+def guardar_wav(ruta: Path, wav, sr: int) -> None:
+    """WAV de 16 bits con lo que trae Python (sin depender de la versión de torchaudio)."""
+    import wave
+    datos = (wav.squeeze(0).clamp(-1, 1) * 32767).to(dtype=__import__("torch").int16).numpy().tobytes()
+    with wave.open(str(ruta), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes(datos)
+
+
 class Narrador:
     """El modelo cargado una vez, y tu voz «aprendida» una vez por muestra (no en cada frase)."""
 
@@ -111,6 +187,7 @@ class Narrador:
         print(f"ETAPA Cargando el modelo de voz en {tarjeta} (la primera vez lo baja: ~3 GB)", flush=True)
         self.modelo = ChatterboxMultilingualTTS.from_pretrained(device=dispositivo)
         self.huella = None
+        self.oido = Oido(torch)
 
     def _preparar(self, muestra: Path, exageracion: float) -> bool:
         import hashlib
@@ -125,26 +202,38 @@ class Narrador:
             return False
 
     def narrar(self, muestra: Path, trabajos: list, salida: Path) -> None:
-        import torchaudio as ta
         torch, modelo = self.torch, self.modelo
         salida.mkdir(parents=True, exist_ok=True)
         total = sum(len(trozos(numeros_a_palabras(t["texto"]))) for t in trabajos) or 1
         hechos = 0
+        informe = []
         print(f"AVANCE 0 {total}", flush=True)
         for t in trabajos:
             exa, cfg = float(t.get("exageracion", 0.5)), float(t.get("cfg", 0.5))
             lista = self._preparar(muestra, exa)
             partes = []
             for frase in trozos(numeros_a_palabras(t["texto"])):
-                with torch.inference_mode():
-                    wav = modelo.generate(frase, language_id="es", audio_prompt_path=None if lista else str(muestra),
-                                          exaggeration=exa, cfg_weight=cfg)
-                wav = recortar(wav if wav.dim() == 2 else wav.unsqueeze(0), modelo.sr)
-                partes += [wav.cpu(), torch.zeros(1, int(modelo.sr * PAUSA.get(frase[-1], 0.15)))]
+                mejor = None
+                for intento in range(INTENTOS):  # 🎧 si se oye mal (se comió palabras, se trabó), se vuelve a narrar
+                    with torch.inference_mode():
+                        wav = modelo.generate(frase, language_id="es", audio_prompt_path=None if lista else str(muestra),
+                                              exaggeration=exa, cfg_weight=cfg, temperature=0.8 if intento == 0 else 0.7)
+                    wav = recortar((wav if wav.dim() == 2 else wav.unsqueeze(0)).cpu(), modelo.sr)
+                    nota = self.oido.calificar(frase, wav, modelo.sr)
+                    if not mejor or nota["puntos"] > mejor[1]["puntos"]:
+                        mejor = (wav, nota)
+                    if nota["bien"]:
+                        break
+                wav, nota = mejor
+                informe.append({"texto": t["nombre"], "frase": frase[:200], "intentos": intento + 1, **nota})
+                if intento:
+                    print(f"REHICE {t['nombre']} {intento + 1} {nota['puntos']}", flush=True)
+                partes += [wav, torch.zeros(1, int(modelo.sr * PAUSA.get(frase[-1], 0.15)))]
                 hechos += 1
                 print(f"AVANCE {hechos} {total}", flush=True)
             if partes:
-                ta.save(str(salida / f"{t['nombre']}.wav"), torch.cat(partes, dim=1), modelo.sr)
+                guardar_wav(salida / f"{t['nombre']}.wav", torch.cat(partes, dim=1), modelo.sr)
+        (salida / "calidad.json").write_text(json.dumps(informe, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 def main() -> None:
