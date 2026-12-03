@@ -528,7 +528,7 @@ def _texto_calidad(q: dict | None) -> str:
             + (f"; ⚠️ {q['flojos']} quedaron flojos" if q["flojos"] else " ✔"))
 
 
-def _voz_compu(textos: list[dict], salida: Path, etiqueta: str, avance=None, al_mandar=None) -> dict:
+def _voz_compu(textos: list[dict], salida: Path, etiqueta: str, avance=None, al_mandar=None, seguir=None) -> dict:
     """Manda los textos a tu compu con tarjeta NVIDIA (trabajo «voz_clon» de la sala) y espera los .mp3."""
     import requests
     if not _compus("voz_clon"):
@@ -563,6 +563,12 @@ def _voz_compu(textos: list[dict], salida: Path, etiqueta: str, avance=None, al_
         sin_tomar = est == "en_cola" and time.time() - desde > 600
         if al_mandar and (estado().get("mi_voz") or {}).get("tid") != tid:
             raise InterruptedError("Se pidió otra prueba")
+        if seguir and not seguir():  # 🛑 apagaste tu voz clonada: se cancela en tu compu y se libera la tarjeta
+            try:
+                requests.post(f"{SALA_URL}/interno/cancelar/{tid}", json={}, timeout=5)
+            except requests.RequestException:
+                pass
+            raise Esperar("Tu voz clonada está apagada: este caso espera")
         if est in ("error", "cancelado") or sin_tomar or time.time() - mov > 3600:
             if est not in ("error", "cancelado"):
                 try:
@@ -636,7 +642,7 @@ def paso_voz(cid: str, c: dict) -> None:
                     _silencio(audios[x["nombre"]], max(2.0, len(x["texto"].split()) / 2.7))
             else:
                 audios = _voz_compu(textos, carpeta(cid) / "voz-salida", f"🎙️ #{c.get('numero')} {c.get('marca')} con tu voz",
-                                    lambda txt, a: _paso(cid, "voz", "trabajando", detalle=txt, avance=a))
+                                    lambda txt, a: _paso(cid, "voz", "trabajando", detalle=txt, avance=a), seguir=voz_activa)
             for i, esc in faltan:
                 mp3 = vdir / f"escena_{i:02d}.mp3"
                 if audios[f"escena_{i:02d}"] != mp3:
@@ -1262,6 +1268,7 @@ def importar_programados_viejos() -> list[str]:
     return hechos
 
 
+ORDEN_PAUSA_CLON = "2026-12-03-apagar-voz-clonada"  # 🛑 Miguel: la voz clonada es lenta; él grabará su voz
 ORDEN_PRENDER = "2026-12-03-noche-voz-animada"  # 🌙 Miguel se fue a dormir: que siga sola con todo
 ORDEN_REEDITAR = "2026-12-03-todo-lo-programado"  # 🔁 orden de Miguel: reeditar TODO lo programado de Quién mató (una sola vez)
 
@@ -1276,6 +1283,25 @@ def _orden_prender() -> None:
     print("  · quién mató: orden de Miguel → oficina prendida; todo lo programado se rehace con estilo nuevo y tu voz", flush=True)
     if (MI_VOZ / "muestra.wav").exists():
         probar_mi_voz()
+
+
+def _orden_pausa_clon() -> None:
+    """Una sola vez: apaga la voz clonada, cancela su prueba y pausa la oficina (no más videos hasta que Miguel diga)."""
+    e = estado()
+    if DEMO or e.get("orden_pausa_clon") == ORDEN_PAUSA_CLON:
+        return
+    v = e.get("mi_voz") or {}
+    e["orden_pausa_clon"], e["activa"] = ORDEN_PAUSA_CLON, False
+    e["orden_prender"] = ORDEN_PRENDER  # que la orden de anoche ya no la vuelva a prender
+    e["mi_voz"] = {**v, "activa": False, "probando": False, "tid": None, "turno": None}
+    _guardar_estado(e)
+    if v.get("tid"):
+        import requests
+        try:
+            requests.post(f"{SALA_URL}/interno/cancelar/{v['tid']}", json={}, timeout=5)
+        except requests.RequestException:
+            pass
+    print("  · quién mató: orden de Miguel → voz clonada apagada y oficina en pausa", flush=True)
 
 
 def _orden_reeditar() -> None:
@@ -1655,6 +1681,7 @@ def iniciar() -> None:
         time.sleep(15)
         _migrar_viejos()
         _limpiar_marcas()
+        _orden_pausa_clon()
         _orden_reeditar()
         _orden_prender()
         try:

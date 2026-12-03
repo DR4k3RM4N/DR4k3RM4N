@@ -934,7 +934,7 @@ class FalloVoz(RuntimeError):
 class Narrador:
     """⚡ El clonador se queda prendido con el modelo cargado entre trabajos (cargarlo cuesta ~1 min y 3 GB).
     Si pasa 15 min sin narrar nada, se apaga solo para dejarle la tarjeta libre a los videos."""
-    LIBRE_MAX = 15 * 60
+    LIBRE_MAX = 5 * 60
 
     def __init__(self):
         self.proc = None
@@ -948,7 +948,7 @@ class Narrador:
             if self.proc and time.time() - self.ultimo > self.LIBRE_MAX and self.lock.acquire(blocking=False):
                 try:
                     if self.proc and time.time() - self.ultimo > self.LIBRE_MAX:
-                        log("🎙️ Apago el clonador de voz (15 min sin usarse): la tarjeta queda libre.")
+                        log("🎙️ Apago el clonador de voz (5 min sin usarse): la tarjeta queda libre.")
                         self._apagar()
                 finally:
                     self.lock.release()
