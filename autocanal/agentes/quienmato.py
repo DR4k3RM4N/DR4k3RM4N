@@ -371,8 +371,19 @@ def paso_material(cid: str, c: dict) -> None:
     if len(fotos) < 3 and len(antes) > len(fotos):  # 🔁 reedición: si Google no dio nada, se quedan las de antes
         _bitacora(cid, f"La búsqueda nueva dio {len(fotos)} fotos: uso las {len(antes)} de antes")
         fotos = antes
-    _escribir(carpeta(cid) / "material.json", {"fotos": fotos})
+    clips = []
+    if not DEMO:
+        _bitacora(cid, "Buscando clips reales de la marca (Internet Archive primero; si no, pedacitos de YouTube)")
+        try:
+            from . import clips_archivo
+            clips = clips_archivo.buscar(c["marca"], carpeta(cid), n=6)
+        except Exception as exc:  # noqa: BLE001 — sin clips el video sale solo con fotos, como antes
+            _bitacora(cid, f"⚠️ No pude bajar clips ({str(exc)[:120]}): va solo con fotos")
+    _escribir(carpeta(cid) / "material.json", {"fotos": fotos, "clips": clips})
     _bitacora(cid, f"{len(fotos)} fotos listas" + ("" if fotos else " (el video usará fondos oscuros con texto)"))
+    if clips:
+        de_yt = sum(1 for x in clips if x["fuente"].startswith("YOUTUBE"))
+        _bitacora(cid, f"🎞️ {len(clips)} clips reales: {len(clips) - de_yt} de Internet Archive, {de_yt} de YouTube")
 
 
 # ---------- 5. el video ----------
@@ -390,6 +401,16 @@ def _fotos_por_escena(cid: str, n: int) -> list[list[str]]:
     for i in range(n):  # que ninguna escena se quede sin foto (si hay fotos)
         if not por[i] and todas:
             por[i] = [todas[(i * 2) % len(todas)], todas[(i * 2 + 1) % len(todas)]]
+    return por
+
+
+def _clips_por_escena(cid: str, n: int) -> list[list[dict]]:
+    """Los clips repartidos parejo entre las escenas (el primero, en el gancho)."""
+    clips = [x for x in _leer(carpeta(cid) / "material.json", {}).get("clips") or [] if (carpeta(cid) / x["archivo"]).exists()]
+    por = [[] for _ in range(n)]
+    for j, x in enumerate(clips):
+        if n:
+            por[min(n - 1, j * n // len(clips))].append(x)
     return por
 
 
@@ -415,6 +436,7 @@ def _manifiesto(cid: str, c: dict) -> tuple[list[str], dict]:
     g = _leer(carpeta(cid) / "guion.json", {})
     escenas = g.get("escenas") or []
     por = _fotos_por_escena(cid, len(escenas))
+    clips = _clips_por_escena(cid, len(escenas))
     hechos = {h.get("id"): h for h in _leer(carpeta(cid) / "investigacion.json", {}).get("hechos") or [] if h.get("id")}
     entradas, mapa = [], {}
 
@@ -432,7 +454,10 @@ def _manifiesto(cid: str, c: dict) -> tuple[list[str], dict]:
         esc_m.append({"audio": audio, "narracion": _texto_escena(esc), "momento": "gancho" if i == 1 else "cierre" if i == len(escenas) else "desarrollo",
                       "visual": "imagen", "texto": esc.get("capitulo") or esc.get("titulo", ""), "fotos": fotos,
                       "frases": [len(f["texto"].split()) for f in esc.get("frases") or []],
-                      "texto_pantalla": esc.get("texto_pantalla") or [], "citas": _citas_escena(esc, hechos)})
+                      "texto_pantalla": esc.get("texto_pantalla") or [], "citas": _citas_escena(esc, hechos),
+                      "clips": [{"archivo": poner(carpeta(cid) / x["archivo"], f"vid/e{i:02d}_{k}.mp4"), "fuente": x.get("fuente", ""),
+                                 "anio": x.get("anio", ""), "ancho": x.get("ancho"), "alto": x.get("alto")}
+                                for k, x in enumerate(clips[i - 1][:3])]})
     sfx = config.BASE / "estilo" / "sfx"
     for f in sorted(sfx.glob("*")) if sfx.exists() else []:
         poner(f, f"estilo/sfx/{f.name}")
@@ -739,7 +764,10 @@ def _capitulos(cid: str, g: dict) -> str:
 
 def _creditos(cid: str) -> str:
     cr = _leer(carpeta(cid) / "material" / "fotos" / "creditos.json", {})
-    return "\n".join(f"- {v.get('fuente') or v.get('pagina') or k}" for k, v in list(cr.items())[:30] if isinstance(v, dict))
+    lineas = [f"- {v.get('fuente') or v.get('pagina') or k}" for k, v in list(cr.items())[:30] if isinstance(v, dict)]
+    for x in _leer(carpeta(cid) / "material.json", {}).get("clips") or []:  # 🎞️ de dónde salió cada clip
+        lineas.append(f"- Video: {x.get('titulo', '')[:80]} ({x.get('url', '')})")
+    return "\n".join(lineas)
 
 
 def paso_youtube(cid: str, c: dict) -> None:
@@ -797,7 +825,7 @@ def paso_youtube(cid: str, c: dict) -> None:
 
 # ---------- 🔁 reeditar con el estilo nuevo lo que todavía no se publica ----------
 MARGEN_REEDITAR = 6 * 3600  # si sale en menos de 6 h no da tiempo de rehacerlo: se deja como está
-ESTILO_VIDEO = "documental-2026-12"  # súbele cuando cambie el estilo y quieras rehacer lo que no ha salido
+ESTILO_VIDEO = "documental-2026-12-clips"  # súbele cuando cambie el estilo y quieras rehacer lo que no ha salido
 
 
 def _hora_programada(programado: str | None) -> float | None:
@@ -1169,6 +1197,12 @@ def _trabajar() -> None:
                 if clave == "video" and not caso(cid).get("servidor"):
                     _poner(cid, estilo_video=ESTILO_VIDEO)  # hecho en tu compu con el estilo de hoy: no hace falta reeditarlo
             except Exception as exc:  # noqa: BLE001 — se anota y se reintenta
+                if clave == "youtube" and re.search(r"quota|cuota", str(exc), re.I):
+                    # 📈 se acabó la cuota diaria de YouTube (≈6 subidas): no cuenta como intento, sigue solo cuando se renueve
+                    if "cuota" not in str(p.get("error") or ""):
+                        _bitacora(cid, "⏳ Se acabó la cuota de subidas de YouTube de hoy: lo subo solo cuando se renueve (sin que hagas nada)")
+                    _paso(cid, clave, "error", error="Se acabó la cuota de YouTube de hoy; reintento solo cada 10 min", intentos=0)
+                    return
                 n = (p.get("intentos") or 0) + 1
                 _paso(cid, clave, "error", error=str(exc)[:300], intentos=n)
                 _bitacora(cid, f"⚠️ {nombre} falló ({n}/3): {str(exc)[:200]}")

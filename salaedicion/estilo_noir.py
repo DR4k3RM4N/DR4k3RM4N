@@ -7,6 +7,8 @@ marca con su nombre repetido, o la foto completa) y encima:
   · cifras gordas blancas con contorno rojo que cuentan, con su etiqueta roja («DÓLARES AL AÑO») y una gráfica que baja/sube,
   · el recorte del artículo con la cita REAL de la investigación, subrayada con marcatexto y su fuente abajo,
   · sellos de goma (QUIEBRA, CERRADO, DESPIDOS…), cinta amarilla de «NO PASAR» y cortinilla por capítulo,
+  · clips REALES (comerciales viejos y noticieros de Internet Archive o pedacitos de YouTube) a pantalla completa,
+    con «ARCHIVO · año» y su fuente en la esquina,
   · barridos rápidos entre tramos y la cámara empujando despacio. Sin subtítulos (como en la referencia).
 Nada inventado: las cifras son las que dice la voz, las citas vienen de las fuentes y la gráfica no lleva números.
 """
@@ -179,7 +181,8 @@ def armar(mesa: Path, m: dict, borrador: dict) -> dict:
         otras = fotos[1:] or fotos
         textos = e.get("texto_pantalla") or []
         citas = e.get("citas") or []
-        capas, sfx, cuenta = [], [], {"foto": 0, "tramo": 0, "sello": -99.0, "whoosh": -99.0, "cita": set()}
+        clips = [x for x in e.get("clips") or [] if isinstance(x, dict) and (mesa / str(x.get("archivo", ""))).exists()]  # 🎞️ reales
+        capas, sfx, cuenta = [], [], {"foto": 0, "tramo": 0, "sello": -99.0, "whoosh": -99.0, "cita": set(), "clip": 0}
 
         def foto_sig(evitar=None):
             if not otras:
@@ -266,6 +269,8 @@ def armar(mesa: Path, m: dict, borrador: dict) -> dict:
                 tipo = "anio"
             elif cita and j not in cuenta["cita"] and tipo_previo != "articulo":
                 tipo = "articulo"
+            elif cuenta["clip"] < len(clips) and tipo_previo != "clip" and t1 - t0 <= 5.8:  # el clip dura 6.5 s
+                tipo = "clip"
             elif heroe and amplia(otras[cuenta["foto"] % len(otras)] if otras else heroe) and tipo_previo != "amplia":
                 tipo = "amplia"
             else:
@@ -332,6 +337,23 @@ def armar(mesa: Path, m: dict, borrador: dict) -> dict:
                     capas.append({"tipo": "etiqueta", "texto": tp[:30], "x": 0.2, "y": 0.18, "tamano": 0.75, "desde": _r(entra + 0.5), "hasta": _r(t1)})
                 if sello_txt and heroe:
                     sello(t_sello, t1, sello_txt, 0.2, 0.62, 0.5)
+            elif tipo == "clip":  # 🎞️ pedazo de un comercial o noticiero de verdad, a pantalla completa, con su fuente
+                cl = clips[cuenta["clip"]]
+                cuenta["clip"] += 1
+                viejo = (cl.get("ancho") or 16) / max(1, cl.get("alto") or 9) < 1.5  # 4:3 de los 80-90: completo, con orillas borrosas
+                fondo(t0, t1, {"tipo": "video", "archivo": cl["archivo"], "desde": 0, "oscurecer": 0.1,
+                               **({"ajuste": "contener", "movimiento": "fijo"} if viejo else {})}, barrido)
+                anio_cl = str(cl.get("anio") or "").strip()
+                capas.append({"tipo": "etiqueta", "texto": "ARCHIVO" + (f" · {anio_cl}" if anio_cl else ""), "x": 0.13, "y": 0.1,
+                              "tamano": 0.6, "angulo": -3, "desde": _r(entra + 0.2), "hasta": _r(t1)})
+                if cl.get("fuente"):
+                    capas.append({"tipo": "etiqueta", "estilo": "blanca", "texto": str(cl["fuente"])[:34], "x": 0.84, "y": 0.93,
+                                  "tamano": 0.42, "angulo": 0, "desde": _r(entra + 0.4), "hasta": _r(t1)})
+                if tp:
+                    capas.append({"tipo": "titular", "texto": tp, "x": 0.31 if i % 2 else 0.69, "y": 0.78, "tamano": 0.85,
+                                  "desde": _r(entra + 0.3), "hasta": _r(t1)})
+                if sello_txt:
+                    sello(t_sello, t1, sello_txt, 0.5, 0.42, 0.75)
             elif tipo == "amplia":
                 f = foto_sig() if otras and amplia(otras[cuenta["foto"] % len(otras)]) else heroe
                 fondo(t0, t1, {"tipo": "imagen", "archivo": f, "movimiento": ("acercar", "izquierda", "alejar", "derecha")[i % 4],
