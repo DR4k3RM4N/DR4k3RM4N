@@ -1569,6 +1569,7 @@ def importar_programados_viejos() -> list[str]:
     return hechos
 
 
+ORDEN_DESPROGRAMAR = "2026-12-05-quitar-fechas"  # 🗓️ Miguel: los programados de Quién mató quedan privados sin fecha
 ORDEN_GRABO = "2026-12-03-miguel-graba-su-voz"  # 🎙️ Miguel graba él mismo la voz de cada caso
 ORDEN_PAUSA_CLON = "2026-12-03-apagar-voz-clonada"  # 🛑 Miguel: la voz clonada es lenta; él grabará su voz
 ORDEN_PRENDER = "2026-12-03-noche-voz-animada"  # 🌙 Miguel se fue a dormir: que siga sola con todo
@@ -1605,6 +1606,85 @@ def _orden_pausa_clon() -> None:
             pass
     print("  · quién mató: orden de Miguel → voz clonada apagada y oficina en pausa", flush=True)
     _limpiar_voces_huerfanas()  # y lo que haya quedado vivo en la sala, también
+
+
+def _vid(url: str) -> str:
+    return (url or "").rstrip("/").rsplit("/", 1)[-1].split("=")[-1]
+
+
+def _orden_desprogramar() -> None:
+    """🗓️ Orden de Miguel (una vez, reintenta lo que falle cada 10 min): a TODOS los videos de ¿Quién MATÓ a…? que están
+    programados y todavía no salen se les quita la fecha (quedan PRIVADOS, no se borran), también a la versión vieja de
+    los que se estaban reeditando. La oficina queda en pausa hasta que él la prenda."""
+    e = estado()
+    o = e.get("desprogramar") or {}
+    if DEMO or (o.get("orden") == ORDEN_DESPROGRAMAR and o.get("listo")):
+        return
+    if o.get("orden") != ORDEN_DESPROGRAMAR:
+        o = {"orden": ORDEN_DESPROGRAMAR, "desde": time.time(), "hechos": []}
+        e["activa"] = False
+        e["desprogramar"] = o
+        _guardar_estado(e)
+        print("  · quién mató: orden de Miguel → quito la fecha a todo lo programado y la oficina queda en pausa", flush=True)
+    from . import youtube
+    from . import expedientes as ex
+    canal = _canal().get("canal_youtube")
+    if not canal:
+        return
+    nuestros = {}  # id del video → (caso, es la versión vieja de una reedición)
+    for cid in estado()["casos"]:
+        c = caso(cid)
+        if c.get("url"):
+            nuestros[_vid(c["url"])] = (cid, False)
+        if (c.get("reeditar") or {}).get("url"):
+            nuestros[_vid(c["reeditar"]["url"])] = (cid, True)
+    try:
+        for x in ex.lista():  # los de la oficina vieja (mismo canal)
+            u = (ex.trabajo(x["id"]).get("fabrica") or {}).get("url") or ""
+            if u:
+                nuestros.setdefault(_vid(u), (None, False))
+    except Exception:  # noqa: BLE001
+        pass
+    ahora = dt.datetime.now(dt.timezone.utc)
+    errores, hechos = [], list(o.get("hechos") or [])
+    for v in youtube.videos_del_canal(canal, n=300):
+        try:
+            cuando = dt.datetime.fromisoformat(v["programado"].replace("Z", "+00:00")) if v.get("programado") else None
+        except ValueError:
+            cuando = None
+        es_serie = v["id"] in nuestros or re.search(r"qui[eé]n\s+mat[oó]", v.get("titulo") or "", re.I)
+        if not cuando or cuando <= ahora or not es_serie:
+            continue
+        try:
+            youtube.desprogramar(v["url"], canal=canal)
+        except Exception as exc:  # noqa: BLE001
+            errores.append(f"{v['titulo'][:40]}: {str(exc)[:120]}")
+            continue
+        hechos.append(v["id"])
+        cid, vieja = nuestros.get(v["id"], (None, False))
+        if cid:
+            c = caso(cid)
+            if vieja:  # la versión vieja de una reedición: la nueva tampoco llevará fecha
+                _poner(cid, reeditar={**(c.get("reeditar") or {}), "programado": "", "desprogramado": c["reeditar"].get("programado")})
+            else:
+                with _candado:
+                    e = estado()
+                    e["fechas"] = [f for f in e["fechas"] if f != c.get("programado")]
+                    _guardar_estado(e)
+                _poner(cid, programado="", desprogramado=c.get("programado"))
+            _bitacora(cid, f"🗓️ Le quité la fecha en YouTube{' (versión vieja)' if vieja else ''}: queda PRIVADO sin fecha")
+        print(f"  · quién mató: sin fecha → {v['titulo'][:60]}", flush=True)
+    for cid in estado()["casos"]:  # las reediciones a medias tampoco se suben con fecha
+        rd = caso(cid).get("reeditar") or {}
+        if rd.get("programado") and not caso(cid).get("hecho"):
+            _poner(cid, reeditar={**rd, "programado": "", "desprogramado": rd["programado"]})
+    with _candado:
+        e = estado()
+        e["desprogramar"] = {**(e.get("desprogramar") or {}), "hechos": hechos, "errores": errores, "revisado": time.time(),
+                             "listo": not errores}
+        _guardar_estado(e)
+    if errores:
+        print(f"  · quién mató: {len(errores)} video(s) no se pudieron desprogramar (reintento en 10 min): {errores[0]}", flush=True)
 
 
 def _orden_grabo() -> None:
@@ -2028,6 +2108,10 @@ def iniciar() -> None:
                 print(f"  · quién mató (miniaturas): {exc}", flush=True)
             if time.time() - _hilo.get("mi_voz_revision", 0) > 600:  # 🎙️ lo que falte pasar a tu voz
                 _hilo["mi_voz_revision"] = time.time()
+                try:
+                    _orden_desprogramar()
+                except Exception as exc:  # noqa: BLE001
+                    print(f"  · quién mató (quitar fechas): {exc}", flush=True)
                 try:  # (lo que quedó en la sala con la voz apagada lo cancela _limpiar_voces_huerfanas, arriba)
                     pasar_a_mi_voz()
                 except Exception as exc:  # noqa: BLE001
