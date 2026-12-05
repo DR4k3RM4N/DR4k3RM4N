@@ -356,6 +356,11 @@ Claude real: se ve muy parecido a sus referencias. Gemini queda como opción (`M
   (`estado.fechas`). Error → reintento solo a los 10 min (máx. 3), luego espera «Reintentar paso». Bitácora por caso.
   Migración única: casos viejos con guion (Kodak, Circuit City) pasan aquí con su investigación y guion; sus renders
   viejos se cancelan. La sala central, «Continuar» y el director ya usan esta oficina.
+  🛑 (3 dic) Voz clonada huérfana: el «voz_clon» del #010 siguió en la compu tras un reinicio (solo lo cancelaba el hilo
+  que lo esperaba). `_limpiar_voces_huerfanas()` (al arrancar, cada 60 s, al pausar y en `_orden_pausa_clon`): con la voz
+  apagada, la oficina apagada o «expedientes»/pausa general, lista en la sala (`GET /interno/trabajos?tipo=&origen=&estado=`)
+  y cancela los `voz_clon` vivos (menos tu prueba con el botón) y pasa a «pendiente ⏸» la voz de los casos que quedaron en
+  «trabajando»; no reenvía nada. `_voz_compu` de un caso tampoco manda ni sigue la voz con esa pausa.
 - **🎯 Director con luz verde**: `autonomo` (por defecto sí). Cada 10 min `reglas()` (gratis): reintenta el paso de
   Quién mató si agotó 3 intentos y «Continuar» si hay videos del edificio con error (máx. 1 vez/h c/u). Cada 3 h el
   cerebro (tarea "director" = Opus, plan) da informe + `ordenes` de una lista segura (`ORDENES`: continuar_todo,

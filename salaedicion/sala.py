@@ -380,6 +380,16 @@ class Sala(Aprendizaje, Proyectos):
             self.cancelar(tid)
         return {"ok": True, "cancelados": len(ids)}
 
+    def buscar(self, tipo: str = "", origen: str = "", estados: str = "") -> list[dict]:
+        """Los trabajos de un tipo/origen/estado (para que una oficina encuentre los suyos aunque haya perdido su id)."""
+        quiero = [x for x in estados.split(",") if x]
+        with self.lock:
+            return [{k: t.get(k) for k in ("id", "tipo", "origen", "etiqueta", "estado", "paso", "avance", "creado", "mov")}
+                    | {"compu": (self.compus.get(t.get("compu") or "") or {}).get("nombre")}
+                    for t in self.trabajos.values()
+                    if (not tipo or t["tipo"] == tipo) and (not origen or t.get("origen") == origen)
+                    and (not quiero or t["estado"] in quiero)]
+
     def cancelar(self, tid: str) -> dict:
         with self.lock:
             t = self.trabajos.get(tid)
@@ -776,6 +786,10 @@ def crear_servidor(sala: Sala, puerto: int) -> ThreadingHTTPServer:
                 return self._json({"compus": sala.disponibles(tipo), "libres": sala.libres(tipo)})
             if ruta.startswith("/interno/trabajo/"):
                 return self._json(sala.ver(ruta.rsplit("/", 1)[-1]))
+            if ruta == "/interno/trabajos":  # ?tipo=voz_clon&origen=expedientes&estado=en_cola,asignado,trabajando
+                q = parse_qs(url.query)
+                return self._json({"trabajos": sala.buscar(q.get("tipo", [""])[0], q.get("origen", [""])[0],
+                                                           q.get("estado", [""])[0])})
             if ruta.startswith("/api/maquina/archivo/"):
                 c = self._compu()
                 if not c:
