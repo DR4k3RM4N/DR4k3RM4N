@@ -115,6 +115,31 @@
     if (!r.ok) throw new Error(j.error || `Error ${r.status}`);
     return j;
   }
+  const botonesMini = (c) => `<button type="button" data-gemini="${esc(c.id)}" title="Copia el prompt de la miniatura para pegarlo en Gemini">📋 Prompt Gemini</button>
+    <label class="btn" title="Sube la miniatura que te hizo Gemini">🎨 Subir miniatura<input type="file" class="oculto" data-mini="${esc(c.id)}" accept="image/jpeg,image/png,image/webp"></label>`;
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-gemini]");
+    if (!b) return;
+    let texto = "";
+    try { texto = (await api({ accion: "prompt_gemini", caso: b.dataset.gemini })).prompt; } catch (err) { return alert(err.message); }
+    try { await navigator.clipboard.writeText(texto); b.textContent = "✅ Copiado: pégalo en Gemini"; }
+    catch (_) { window.prompt("Copia este prompt (Ctrl + C) y pégalo en Gemini:", texto); }
+  });
+  document.addEventListener("change", async (e) => {
+    const cid = e.target.dataset?.mini;
+    const f = e.target.files?.[0];
+    if (!cid || !f) return;
+    const caja = e.target.closest("label");
+    if (caja) caja.firstChild.textContent = "⏳ Subiendo… ";
+    try {
+      const r = await fetch(`/api/quienmato/miniatura?caso=${encodeURIComponent(cid)}&nombre=${encodeURIComponent(f.name || "mini.jpg")}`,
+        { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: f });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || `Error ${r.status}`);
+      if (caja) caja.firstChild.textContent = "✅ Miniatura lista ";
+    } catch (err) { alert(err.message); if (caja) caja.firstChild.textContent = "🎨 Subir miniatura"; }
+    setTimeout(cargar, 1500);
+  });
   function pintar() {
     $("#estado-of").textContent = d.activa ? (d.trabajando ? "🟢 trabajando" : "🟢 prendida") : "⏸️ pausada";
     $("#prender").textContent = d.activa ? "⏸ Pausar" : "▶ Prender";
@@ -140,6 +165,7 @@
         <div class="fila"><button type="button" class="am" data-a="reintentar">▶ Reintentar paso</button>
           ${c.video ? `<button type="button" data-a="rehacer_video">🔁 Rehacer video</button>` : ""}
           <button type="button" data-a="saltar">⏭ Saltar este caso</button></div>
+        <div class="fila">${botonesMini(c)}</div>
         ${c.video ? `<video controls preload="metadata" src="/quienmato-archivo/${encodeURIComponent(c.id)}/video.mp4"></video>` : ""}
         <h3>Bitácora</h3><ul class="bitacora">${[...(c.log || [])].reverse().map((l) => `<li><span>${esc(hora(l.t))}</span><span>${esc(l.texto)}</span></li>`).join("")}</ul>`;
     }
@@ -157,7 +183,8 @@
     const hechos = d.casos.filter((x) => x.hecho);
     $("#hechos").innerHTML = hechos.length ? hechos.map((x) => `<li><span><b>#${esc(x.numero)} ${esc(x.marca)}</b>${x.programado ? ` · sale el ${esc(x.programado)}` : ""}</span>
       <span class="fila">${x.url ? `<a class="btn" href="${esc(x.url)}" target="_blank" rel="noopener">▶ YouTube</a>` : ""}
-      ${x.miniatura ? `<a class="btn" href="/quienmato-archivo/${encodeURIComponent(x.id)}/miniatura.jpg" target="_blank" rel="noopener">🖼️</a>` : ""}
+      ${x.miniatura ? `<a class="btn" href="/quienmato-archivo/${encodeURIComponent(x.id)}/miniatura.jpg?v=${esc(x.mini_t)}" target="_blank" rel="noopener" title="Ver miniatura">🖼️${x.mini_propia ? " 🎨" : ""}</a>` : ""}
+      ${!x.publicado ? botonesMini(x) : ""}
       ${puede.has(x.id) ? `<button type="button" data-a="reeditar" data-caso="${esc(x.id)}" title="Rehacer con el estilo nuevo">🔁</button>` : ""}</span></li>`).join("")
       : `<li><span class="pista">Todavía ninguno: el primero sale en cuanto termine el caso de arriba.</span></li>`;
   }

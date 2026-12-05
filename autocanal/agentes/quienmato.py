@@ -1277,6 +1277,67 @@ def paso_miniatura(cid: str, c: dict) -> None:
     _bitacora(cid, "Miniatura lista (con la marca grande)")
 
 
+# ---------- 🎨 tu miniatura hecha en Gemini (tu plan Plus, sin API): prompt listo + subirla ----------
+EXT_MINIATURA = (".jpg", ".jpeg", ".png", ".webp")
+
+
+def prompt_gemini(cid: str) -> str:
+    """El prompt que ya probaste en Gemini (Kodak), con la marca, el expediente y el gancho de este caso."""
+    c = caso(cid)
+    marca = re.sub(r"\s*\(.*?\)", "", c.get("marca") or "").strip()
+    g = _leer(carpeta(cid) / "guion.json", {})
+    gancho = _gancho_corto(_gancho_de(g, c.get("marca") or ""), 34)
+    if gancho.endswith("?") and "¿" not in gancho:
+        gancho = "¿" + gancho
+    if gancho.endswith("!") and "¡" not in gancho:
+        gancho = "¡" + gancho
+    numero = str(c.get("numero") or "").zfill(3)
+    return (f"Crea una miniatura de YouTube en formato horizontal 16:9 (1280x720) para un documental llamado "
+            f"\"¿Quién MATÓ a {marca}?\". Estilo: documental de crimen, oscuro, cinematográfico y de alto contraste, "
+            "que llame la atención en el celular.\n\nComposición:\n"
+            f"- Arriba, una franja horizontal roja (#E63946) de lado a lado con el texto blanco en negritas \"¿QUIÉN MATÓ A…?\" "
+            f"a la izquierda y \"EXPEDIENTE #{numero}\" a la derecha.\n"
+            f"- Mitad izquierda: la palabra \"{marca.upper()}\" enorme, en letras amarillas (#FFD60A) gruesas con sombra negra."
+            + (f" Debajo, una franja roja con el texto blanco \"{gancho}\"." if gancho else "") + "\n"
+            f"- Mitad derecha: el producto u objeto más icónico de {marca} (el que todos reconocen), viejo y gastado, tirado "
+            "en el piso de una escena del crimen, con cinta amarilla de \"NO PASAR\", luz roja y azul de patrulla y un "
+            f"marcador de evidencia con el número 1. Al fondo, desenfocado, un local o edificio de {marca} abandonado.\n"
+            "- Abajo, una línea delgada amarilla de lado a lado.\n"
+            "- Fondo general negro y gris oscuro, con viñeta en las orillas.\n\n"
+            "Todos los textos en español y escritos EXACTAMENTE así, sin faltas ni letras de más. Sin marcas de agua.")
+
+
+def guardar_miniatura(cid: str, origen: Path) -> dict:
+    """Tu miniatura → 1280x720 (recorte al centro si no viene en 16:9), JPG de menos de 2 MB (lo que pide YouTube).
+    Reemplaza la automática (que queda de respaldo) y, si el video ya está en YouTube, se la pone."""
+    from PIL import Image, ImageOps
+    c = caso(cid)
+    try:
+        if not c:
+            return {"error": "No existe ese caso."}
+        try:
+            im = ImageOps.exif_transpose(Image.open(origen)).convert("RGB")
+        except Exception:  # noqa: BLE001
+            return {"error": "No pude abrir la imagen: súbela en JPG o PNG."}
+        if im.width < 640:
+            return {"error": f"La imagen es muy chica ({im.width} px de ancho): bájala en tamaño completo."}
+        im = ImageOps.fit(im, (1280, 720), Image.LANCZOS)
+        mini, auto = carpeta(cid) / "miniatura.jpg", carpeta(cid) / "miniatura-auto.jpg"
+        if mini.exists() and not c.get("mini_propia"):
+            mini.replace(auto)  # la del canal queda de respaldo
+        for calidad in (92, 85, 75):
+            im.save(mini, quality=calidad, optimize=True)
+            if mini.stat().st_size < 1_900_000:
+                break
+        _poner(cid, mini_propia=True, mini_v=MINI_VERSION, miniatura_puesta=None, miniatura_intento=0, miniatura_error=None)
+        _bitacora(cid, "🎨 Tu miniatura (Gemini) reemplazó a la automática" + ("; la pongo en YouTube" if c.get("url") else ""))
+        if c.get("url"):
+            threading.Thread(target=_poner_miniatura, args=(cid,), daemon=True).start()
+        return {"ok": True}
+    finally:
+        origen.unlink(missing_ok=True)
+
+
 # ---------- 7. YouTube ----------
 def _canal() -> dict:
     return next((x for x in fb.agenda.lista() if x["id"] == "quien_mato"), {})
@@ -1544,7 +1605,7 @@ def _poner_miniatura(cid: str) -> bool:
     mini = carpeta(cid) / "miniatura.jpg"
     if not c or not c.get("url") or c.get("miniatura_puesta"):
         return bool(c and c.get("miniatura_puesta"))
-    if (c.get("mini_v") or 1) < MINI_VERSION:  # 🖼️ nunca sube el diseño viejo: se rehace antes
+    if (c.get("mini_v") or 1) < MINI_VERSION and not c.get("mini_propia"):  # 🖼️ nunca sube el diseño viejo: se rehace antes
         try:
             mini.unlink(missing_ok=True)
             paso_miniatura(cid, c)
@@ -1713,7 +1774,7 @@ def _pendientes_casos(forzar: bool) -> list[dict]:
             c = _poner(cid, url=_url(c["url"]))
         mini = carpeta(cid) / "miniatura.jpg"
         # 🖼️ diseño nuevo para lo que aún no sale, también lo que todavía no se sube (p. ej. Gigante traía la v1)
-        if (c.get("mini_v") or 1) < MINI_VERSION and _sin_publicar(c) and (c.get("url") or mini.exists()):
+        if (c.get("mini_v") or 1) < MINI_VERSION and not c.get("mini_propia") and _sin_publicar(c) and (c.get("url") or mini.exists()):
             try:
                 mini.unlink(missing_ok=True)
                 paso_miniatura(cid, c)
@@ -1966,6 +2027,8 @@ def accion(d: dict) -> dict:
         _poner(cid, voz_jorge=True, espera_grabacion=False)
         _paso(cid, "voz", "pendiente", error=None, intentos=0, detalle="")
         _bitacora(cid, "🤖 Este caso va con la voz de Jorge (sin tu grabación)")
+    elif a == "prompt_gemini" and cid:
+        return {"ok": True, "prompt": prompt_gemini(cid)}
     elif a == "voz_prueba":
         return probar_mi_voz(todas=bool(d.get("todas")))
     elif a == "voz_usar":
@@ -2024,7 +2087,8 @@ def resumen() -> dict:
                           "intentos": p.get("intentos")})
         casos.append({"id": cid, "numero": c.get("numero"), "marca": c.get("marca"), "paso": c.get("paso"), "pasos": pasos,
                       "log": (c.get("log") or [])[-25:], "mov": c.get("mov"), "url": c.get("url"), "programado": c.get("programado"),
-                      "hecho": c.get("hecho"), "saltado": c.get("saltado"),
+                      "hecho": c.get("hecho"), "saltado": c.get("saltado"), "mini_propia": bool(c.get("mini_propia")), "publicado": not _sin_publicar(c),
+                      "mini_t": int((carpeta(cid) / "miniatura.jpg").stat().st_mtime) if (carpeta(cid) / "miniatura.jpg").exists() else 0,
                       "video": (carpeta(cid) / "video.mp4").exists(), "miniatura": (carpeta(cid) / "miniatura.jpg").exists()})
     temas = [{"marca": x["marca"], "gancho": x.get("gancho", ""), "estado": x["estado"]} for x in fb.temas()
              if x["estado"] in ("pendiente", "produciendo")][:12]

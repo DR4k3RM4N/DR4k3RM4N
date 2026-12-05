@@ -2840,6 +2840,32 @@ def crear_servidor(oficina: Oficina, puerto: int, host: str = "127.0.0.1") -> Th
             r = quienmato.guardar_grabacion(destino)
             return self._json(r, 400 if r.get("error") else 200)
 
+        def _subir_miniatura_qm(self):
+            """🎨 Tu miniatura hecha en Gemini para un caso de ¿Quién MATÓ a…?"""
+            from agentes import quienmato
+            if "application/octet-stream" not in self.headers.get("Content-Type", ""):
+                return self._json({"error": "tipo no permitido"}, 403)
+            origen = self.headers.get("Origin")
+            if origen and urlparse(origen).netloc != self.headers.get("Host"):
+                return self._json({"error": "origen no permitido"}, 403)
+            q = parse_qs(urlparse(self.path).query)
+            cid = q.get("caso", [""])[0]
+            if not re.fullmatch(r"[\w-]{1,80}", cid) or cid not in quienmato.estado()["casos"]:
+                return self._json({"error": "No existe ese caso."}, 400)
+            ext = Path(q.get("nombre", ["mini.jpg"])[0]).suffix.lower()
+            if ext not in quienmato.EXT_MINIATURA:
+                return self._json({"error": "Sube una imagen (.jpg, .png o .webp)."}, 400)
+            largo = int(self.headers.get("Content-Length") or 0)
+            if largo <= 0 or largo > 30 * 1024 * 1024:
+                return self._json({"error": "La imagen debe pesar menos de 30 MB."}, 400)
+            destino = quienmato.carpeta(cid) / f"subida_mini_{uuid.uuid4().hex[:8]}{ext}"
+            datos = self.rfile.read(largo)
+            if len(datos) != largo:
+                return self._json({"error": "La subida se cortó; inténtalo otra vez."}, 400)
+            destino.write_bytes(datos)
+            r = quienmato.guardar_miniatura(cid, destino)
+            return self._json(r, 400 if r.get("error") else 200)
+
         def _subir_narracion(self):
             """🎙️ Tu audio leyendo el guion de un caso de ¿Quién MATÓ a…? (se limpia y se corta por escenas)."""
             from agentes import quienmato
@@ -3283,6 +3309,8 @@ def crear_servidor(oficina: Oficina, puerto: int, host: str = "127.0.0.1") -> Th
                 return self._subir_grabacion()
             if urlparse(self.path).path == "/api/chat/video":
                 return self._subir_video_chat()
+            if urlparse(self.path).path == "/api/quienmato/miniatura":
+                return self._subir_miniatura_qm()
             if urlparse(self.path).path == "/api/quienmato/narracion":
                 return self._subir_narracion()
             if urlparse(self.path).path == "/api/quienmato/voz":
