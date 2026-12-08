@@ -126,6 +126,8 @@ def pendientes(oficina) -> dict:
         c = categoria_canal(x.get("canal"))
         if x["estado"] in ("produccion", "publicando"):
             p[c]["produccion"] += 1
+            if x["estado"] == "produccion" and x.get("espera_compu"):  # ⏸ no edita el automático: espera tu compu
+                p[c]["detalle"].append(f"{x['titulo']} (⏸ esperando tu compu con Claude para editar)")
         elif x["estado"] == "revision" and x.get("cupo"):  # ⏳ ya aprobado: solo espera el límite diario de YouTube
             p[c]["en_fila_youtube"] += 1
             p[c]["detalle"].append(f"{x['titulo']} (aprobado, en fila de YouTube)")

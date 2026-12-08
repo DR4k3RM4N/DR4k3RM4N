@@ -778,6 +778,11 @@ afiliado/creador**. Lo que ya se sabe y lo que conviene:
     y `compu.py` lo excluían): `editor_youtube.editar` pule la base de `estilo_lana` (+ `PUNTO_DE_PARTIDA_LANA`: gancho
     más fuerte, ritmo 2-4 s, humor) con Opus/high (`SALA_LANA_MODELO`/`SALA_LANA_ESFUERZO`). Si falla o se acaba el plan,
     `editar_auto` con estilo_lana como siempre. Noir no cambia.
+  - **Espera a tu compu (dic)**: Cuida Tu Lana con plan («hibrido») y sin compu `edu_ia` prendida ya NO cae a
+    edu_estilo/edu/servidor: `editar_en_sala` lanza `EsperandoCompuClaude`, `oficina._trabajar` deja el proyecto en
+    producción con `espera_compu` (tarea «⏸ Esperando tu compu con Claude para editar», sin falla ni reintentos, también
+    tras reiniciar) y `_reanudar_espera_compu` (agenda, cada minuto) lo retoma desde `video` uno por lugar libre de
+    `lugares("edu_ia")` (o todos si eliges cerebro «auto»). Plan en pausa o trabajo edu_ia que falla: fallback de siempre.
 
 ## 3m. 🌮 Tampiqueando (foodie de Tampico, nov 2026)
 - Miguel quiere hacer crecer «Tampiqueando» (comida en Tampico/Madero/Altamira) en Facebook, Instagram y TikTok;

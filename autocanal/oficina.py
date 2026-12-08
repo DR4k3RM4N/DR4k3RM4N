@@ -139,8 +139,12 @@ class Oficina:
             p.setdefault("num", i)
         self.tareas = datos.get("tareas", [])
         self.por_reanudar = []
+        en_espera = set()  # ⏸ tareas de videos que esperan tu compu con Claude: siguen esperando (no se cancelan)
         for p in self.proyectos.values():  # lo que quedó a medias al cerrar
-            if p["estado"] == "produccion" and p.get("reanudado", 0) < REANUDAR_MAX:
+            if p["estado"] == "produccion" and p.get("espera_compu"):
+                p["espera_compu"]["listo"] = True  # la agenda lo retoma; no gasta reintentos
+                en_espera.add(p["espera_compu"].get("tarea"))
+            elif p["estado"] == "produccion" and p.get("reanudado", 0) < REANUDAR_MAX:
                 p["reanudado"] = p.get("reanudado", 0) + 1
                 self.por_reanudar.append(p["id"])
             elif p["estado"] == "produccion":
@@ -149,7 +153,7 @@ class Oficina:
             elif p["estado"] == "publicando":
                 p["estado"], p["error"] = "error", "Se interrumpió mientras se publicaba. Dale Reintentar."
         for t in self.tareas:
-            if t["estado"] in ACTIVAS:
+            if t["estado"] in ACTIVAS and t["id"] not in en_espera:
                 t["estado"], t["error"] = "cancelada", "Se interrumpió al cerrar la oficina."
         self.ultima_busqueda = datos.get("ultima_busqueda", "")
         self.ideas_auto = bool(datos.get("ideas_auto", False))  # ideas solas cada mañana: apagado salvo que lo prendas
@@ -790,6 +794,7 @@ class Oficina:
                     self.limpiar()
                 if int(time.time() / 60) % 10 == 0:  # ⏳ videos esperando cupo de YouTube
                     self._reintentar_cupo()
+                self._reanudar_espera_compu()  # ⏸ videos de Cuida Tu Lana esperando tu compu con Claude
             except Exception as exc:  # noqa: BLE001 — la agenda nunca debe morir
                 print(f"aviso: agenda: {exc}")
 
@@ -1664,6 +1669,11 @@ class Oficina:
         import canal
 
         titulo = self.proyectos[app_id]["titulo"]
+        with self.lock:  # ⏸ si esperaba tu compu con Claude, esa espera termina aquí (la tarea vieja se cierra)
+            espera = self.proyectos[app_id].pop("espera_compu", None)
+            for t in self.tareas if espera else []:
+                if t["id"] == espera.get("tarea") and t["estado"] in ACTIVAS:
+                    t.update(estado="cancelada", espera="", fin=time.time())
         try:
             prod = canal.Produccion(app_id, con_web=True, desde=desde, notas=notas)
             if desde:
@@ -1702,6 +1712,12 @@ class Oficina:
             h.join()
         if fallo:
             return self._fallo_proyecto(app_id, fallo["agente"], fallo["exc"])
+        with self.lock:
+            espera = self.proyectos[app_id].get("espera_compu")
+            if espera:  # ⏸ lo demás quedó hecho; la edición sigue cuando prendas tu compu (ver _reanudar_espera_compu)
+                espera["listo"] = True
+                self._tocar()
+                return
         try:
             prod.cerrar()
         except Exception as exc:  # noqa: BLE001
@@ -1723,6 +1739,7 @@ class Oficina:
     def _trabajar(self, prod, etapa: str, t: dict, listas: dict, fallo: dict) -> None:
         """Una etapa: esperar lo que necesita, esperar turno del agente, trabajar y entregar."""
         import canal
+        from agentes import edicion_remota
 
         agente, app_id = t["agente"], t["proyecto"]
         nombre = self.agentes[agente]["nombre"]
@@ -1768,6 +1785,15 @@ class Oficina:
             editor.contexto.al_avanzar = al_avanzar
             try:
                 prod.etapa(etapa)
+            except edicion_remota.EsperandoCompuClaude as exc:
+                # ⏸ no es falla: queda esperando tu compu con Claude; la agenda lo retoma desde aquí en cuanto la prendas
+                with self.lock:
+                    self.proyectos[app_id]["espera_compu"] = {"desde": time.time(), "tarea": t["id"]}
+                self.tarea(t, estado="esperando", espera=str(exc))
+                self._marcar(app_id, etapa, "esperando")
+                self.poner(agente, estado="libre", proyecto=None)
+                self.decir(agente, f"{t['titulo']}: espero a que prendas tu compu con Claude para editarlo", al_log=False)
+                return
             except Exception as exc:  # noqa: BLE001
                 fallo.setdefault("exc", exc)
                 fallo.setdefault("agente", agente)
@@ -1827,6 +1853,33 @@ class Oficina:
                 p["estado"] = "publicando"
                 self._tocar()
             threading.Thread(target=self._publicar, args=(p["id"], n), daemon=True).start()
+
+    def _reanudar_espera_compu(self) -> None:
+        """⏸ Cada minuto: los videos de Cuida Tu Lana que esperan tu compu con Claude siguen desde la edición en
+        cuanto hay lugar en ella (uno por lugar libre; lo demás ya hecho no se repite)."""
+        ahora = time.time()
+        with self.lock:
+            esperan = sorted((p for p in self.proyectos.values() if p["estado"] == "produccion"
+                              and (p.get("espera_compu") or {}).get("listo")), key=lambda p: p["espera_compu"].get("desde", 0))
+            # los que acabo de retomar aún no ocupan su lugar en la sala (se están preparando)
+            recien = sum(1 for p in self.proyectos.values() if p["estado"] == "produccion"
+                         and ahora - p.get("compu_retomado", 0) < 600)
+        if not esperan:
+            return
+        from agentes import edicion_remota
+        if estilo.cargar()["ajustes"].get("cerebro_edicion", "hibrido") == "auto":
+            n = len(esperan)  # elegiste el editor automático: ya no esperan a Claude
+        else:
+            compus, libres = edicion_remota.lugares("edu_ia")
+            n = libres - recien if compus else 0
+        for p in esperan[:max(0, n)]:
+            with self.lock:
+                p["compu_retomado"] = time.time()
+                p["espera_compu"]["listo"] = False  # que el siguiente minuto no lo retome dos veces
+                hechas = {e for e, est in (p.get("etapas") or {}).items() if est == "hecha"}
+                self._tocar()
+            self.decir("editor", f"Ya hay lugar en tu compu con Claude: sigo con la edición de {p['titulo']}")
+            threading.Thread(target=self._producir, args=(p["id"], p.get("notas", ""), None, hechas), daemon=True).start()
 
     def _fallo_proyecto(self, app_id: str, quien: str, exc: Exception) -> None:
         with self.lock:

@@ -36,6 +36,13 @@ def cerebro_ahora() -> str:
     return "hibrido"
 
 
+class EsperandoCompuClaude(Exception):
+    """⏸ Cuida Tu Lana con plan de Claude: no hay compu con Claude prendida; el video espera (no es falla)."""
+
+
+ESPERA_COMPU_CLAUDE = "⏸ Esperando tu compu con Claude para editar"
+
+
 def compus_libres(tipo: str = "edu") -> int:
     import requests
     try:
@@ -166,7 +173,12 @@ def editar_en_sala(escenas: list[dict], ctx: dict, carpeta: Path, clips: list[st
     cerebro = cerebro_ahora()
     # 🧠 híbrido: Claude dirige (puliendo la base del director) mientras haya plan; sin plan, el director automático.
     # Cuida Tu Lana también: Claude pule la base de su estilo (cel + recortes). Una máquina que no para.
-    if cerebro == "hibrido" and compus_libres("edu_ia"):
+    hay_ia = cerebro == "hibrido" and compus_libres("edu_ia")
+    if (cerebro == "hibrido" and not hay_ia and __import__("agentes.director", fromlist=["x"]).categoria_canal(
+            __import__("agentes.canales", fromlist=["x"]).actual()) == "fraudes"):
+        # ⏸ Cuida Tu Lana: con plan, lo edita Claude en tu compu; el automático solo entra si se acabó el plan
+        raise EsperandoCompuClaude(ESPERA_COMPU_CLAUDE)
+    if hay_ia:
         tipo = "edu_ia"
     elif compus_libres("edu_estilo"):
         tipo = "edu_estilo"
