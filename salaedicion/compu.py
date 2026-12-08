@@ -845,8 +845,9 @@ def editar_edu(of: "Oficina", t: dict, temporal: Path, avance, con_claude: bool 
 
     listo_motion = ESTADO_MOTION["texto"] == "listo"
     estilo = m.get("estilo_edicion")
-    # 🧠 Claude dirige mientras haya plan (puliendo la base del director); si el plan se acaba, entra el director
-    quiere_claude = (m.get("cerebro") in ("hibrido", "claude") or (con_claude and not m.get("cerebro"))) and estilo not in ("lana", "noir")
+    # 🧠 Claude dirige mientras haya plan (puliendo la base del director); si el plan se acaba, entra el director.
+    # Cuida Tu Lana también (pule la base de estilo_lana); noir tiene su propio camino (editar_noir)
+    quiere_claude = (m.get("cerebro") in ("hibrido", "claude") or (con_claude and not m.get("cerebro"))) and estilo != "noir"
     if quiere_claude and claude_code() and listo_motion and not plan_pausado():
         import editor_youtube
         final = editor_youtube.editar(mesa, m, claude_code(), avance, log)

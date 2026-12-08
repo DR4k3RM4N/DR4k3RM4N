@@ -163,12 +163,10 @@ def editar_en_sala(escenas: list[dict], ctx: dict, carpeta: Path, clips: list[st
 
     from . import estilo as estilo_mod
     # 🎬 si tu compu puede (Claude Code + Remotion) y está prendido en Estilo, la edición la dirige Claude
-    from . import canales as canales_mod
     cerebro = cerebro_ahora()
-    lana = canales_mod.get(canales_mod.actual()).get("nicho") == "fraudes"
     # 🧠 híbrido: Claude dirige (puliendo la base del director) mientras haya plan; sin plan, el director automático.
-    # Cuida Tu Lana siempre con su estilo (cel + recortes). Una máquina que no para.
-    if not lana and cerebro == "hibrido" and compus_libres("edu_ia"):
+    # Cuida Tu Lana también: Claude pule la base de su estilo (cel + recortes). Una máquina que no para.
+    if cerebro == "hibrido" and compus_libres("edu_ia"):
         tipo = "edu_ia"
     elif compus_libres("edu_estilo"):
         tipo = "edu_estilo"

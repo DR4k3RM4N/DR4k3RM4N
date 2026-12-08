@@ -774,6 +774,10 @@ afiliado/creador**. Lo que ya se sabe y lo que conviene:
   capas `nota`/`raya`, fuentes Anton y Permanent Marker. Canal nicho fraudes → `manifiesto.estilo_edicion="lana"` y
   trabajo `edu_estilo` (cualquier compu con Remotion, no necesita Claude Code); `editor_youtube.editar_auto`. Si falla,
   plantilla. Probado aquí con render real (Chromium completo; el headless-shell no confía en el proxy).
+  - **Con Claude (dic)**: con cerebro «hibrido» y compu `edu_ia`, Cuida Tu Lana ya va a Claude (antes `edicion_remota`
+    y `compu.py` lo excluían): `editor_youtube.editar` pule la base de `estilo_lana` (+ `PUNTO_DE_PARTIDA_LANA`: gancho
+    más fuerte, ritmo 2-4 s, humor) con Opus/high (`SALA_LANA_MODELO`/`SALA_LANA_ESFUERZO`). Si falla o se acaba el plan,
+    `editar_auto` con estilo_lana como siempre. Noir no cambia.
 
 ## 3m. 🌮 Tampiqueando (foodie de Tampico, nov 2026)
 - Miguel quiere hacer crecer «Tampiqueando» (comida en Tampico/Madero/Altamira) en Facebook, Instagram y TikTok;

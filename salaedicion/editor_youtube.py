@@ -176,16 +176,29 @@ de humor o sarcasmo en el gancho, mejor ritmo donde se sienta lento, la mascota 
 quita lo que estorbe. Renderiza solo tramos para revisar y el video completo UNA vez.
 """
 
+# 🐑 Cuida Tu Lana: Claude pule la base de estilo_lana (cel + recortes) y sube el nivel sin perder el estilo del canal
+PUNTO_DE_PARTIDA_LANA = """
+
+## Este video es de Cuida Tu Lana
+El canal alerta sobre apps estafa y montadeudas. Respeta su estilo (ya viene en la base de `edu.json`): la app dentro
+del `celular`, recortes, `chat` con las amenazas de cobranza, `comparativa` de promesa contra realidad, `sello`
+«ESTAFA»/«CUIDADO» y las cifras de intereses con `dato`. **Sube el nivel**: un gancho más fuerte en los primeros
+segundos, un cambio visual cada 2-4 s y humor o sarcasmo donde quepa (sin burlarte de las víctimas).
+"""
+
 
 def editar(mesa: Path, m: dict, claude: str, avance, log) -> Path | None:
     """Claude edita. Regresa video_final.mp4 si quedó bien; None si no (y entra el director automático)."""
     import editor_ia
+    import estilo_lana
     import estilo_pro
+    import os
 
     ULTIMO["limite"] = False
+    lana = m.get("estilo_edicion") == "lana"
     _, borrador = preparar(mesa, m)
     try:  # 🎬 el director automático deja la edición base; Claude solo la pule (mucho menos plan por video)
-        borrador = estilo_pro.armar(mesa, m, borrador)
+        borrador = (estilo_lana if lana else estilo_pro).armar(mesa, m, borrador)
         (mesa / "edu.json").write_text(json.dumps(borrador, ensure_ascii=False, indent=1), encoding="utf-8")
     except Exception as exc:  # noqa: BLE001 — si falla, Claude empieza del borrador vacío como antes
         log(f"El director no pudo dejar la base: {exc}")
@@ -195,13 +208,17 @@ def editar(mesa: Path, m: dict, claude: str, avance, log) -> Path | None:
     (mesa / "CLAUDE.md").write_text(GUIA.format(
         titulo=m["ctx"]["ficha"].get("title", ""), canal=m.get("canal_nombre") or "Apps que sí pagan",
         acento=borrador["acento"], direccion=(m.get("direccion") or "(sin indicaciones extra)")[:8000],
-        t=f'"{py}" "{herramientas}"') + PUNTO_DE_PARTIDA, encoding="utf-8")
+        t=f'"{py}" "{herramientas}"') + PUNTO_DE_PARTIDA + (PUNTO_DE_PARTIDA_LANA if lana else ""),
+        encoding="utf-8")
+    # 🐑 Cuida Tu Lana con Opus pensando a fondo (como noir); los demás, el modelo de siempre
+    extra = {"modelo": os.environ.get("SALA_LANA_MODELO", "opus"),
+             "esfuerzo": os.environ.get("SALA_LANA_ESFUERZO", "high")} if lana else {}
     avance("Claude está dirigiendo la edición", 0.08)
     inicio = time.time()
     try:
         editor_ia.correr(mesa, claude, "Edita este video siguiendo CLAUDE.md. Empieza leyendo materiales.md.",
                          lambda paso, f: avance(f"🎬 Claude: {paso}", 0.08 + 0.8 * min(1, (time.time() - inicio) / 3600)),
-                         minutos=90)
+                         minutos=90, **extra)
     except Exception as exc:  # noqa: BLE001
         ULTIMO["limite"] = "límite" in str(exc).lower() or "limit" in str(exc).lower()
         log(f"Claude no terminó la edición: {exc}")
