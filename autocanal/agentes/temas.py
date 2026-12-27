@@ -28,6 +28,12 @@ def _slug(t: str, n: int = 40) -> str:
     return re.sub(r"[^a-z0-9]+", "-", t).strip("-")[:n].strip("-") or "tema"
 
 
+def _es_fraudes() -> bool:
+    """¿El trabajo en curso es de un canal de nicho «fraudes» (Cuida Tu Lana)?"""
+    from . import canales
+    return canales.get(canales.actual()).get("nicho") == "fraudes"
+
+
 def _gastar(etapa: str, conteo: dict, que: str) -> None:
     gasto = buscar_web.costo(conteo)
     if claude.al_gastar and gasto:
@@ -123,11 +129,20 @@ def recolectar(app_id: str, carpeta: Path, origen: dict) -> dict:
     capturas, icono = [], None
     if buscar_web.disponible():
         print(f"  · imágenes de «{tema}»")
-        candidatas = buscar_web.imagenes(f"{tema} {angulo}"[:120], 12) + buscar_web.imagenes(tema, 10)
-        _gastar("investigar", {"serper" if buscar_web.SERPER else "tavily": 2}, "Google Imágenes (2 búsquedas)")
+        consultas = [f"{tema} {angulo}"[:120], tema]
+        tope = 8
+        if _es_fraudes():  # 🐑 más material: capturas del SMS/chat, la app, notas de México, instituciones
+            consultas += [f"{tema} mensaje SMS captura", f"{tema} WhatsApp chat amenaza", f"{tema} México noticia",
+                          f"{tema} app Play Store", f"{tema} Condusef alerta"]
+            tope = 15
+        candidatas = []
+        for q in consultas:
+            candidatas += buscar_web.imagenes(q, 12 if q == consultas[0] else 10)
+        _gastar("investigar", {"serper" if buscar_web.SERPER else "tavily": len(consultas)},
+                f"Google Imágenes ({len(consultas)} búsquedas)")
         vistas = set()
         for x in candidatas:
-            if len(capturas) >= 8 or x["url"] in vistas:
+            if len(capturas) >= tope or x["url"] in vistas:
                 continue
             vistas.add(x["url"])
             try:
@@ -166,6 +181,16 @@ Reglas:
 - "comentarios": opiniones de gente copiadas TAL CUAL de los resultados (máx. 6), con su URL.
 - Si casi no hay nada útil, dilo en el resumen; no rellenes."""
 
+# 🐑 canales de nicho «fraudes»: el público es de México
+LEER_FRAUDES = """
+CANAL DE FRAUDES EN MÉXICO:
+- Solo sirve lo de México. Si un punto, cifra, caso o comentario es de España u otro país (euros, Guardia Civil,
+  Policía Nacional, Correos de España, SEUR…), empieza su "titulo" o "dato" con "[EXTRANJERO]" (se descarta).
+- Busca CASOS concretos de víctimas en México (quién, qué app o estafa, cuánto en pesos, qué le pasó) y ponlos como
+  puntos con título "Caso: …"; también cómo opera la trampa paso a paso, señales y qué hacer si ya caíste.
+- Instituciones válidas: Condusef, SSPC / Policía Cibernética, Consejo Ciudadano de la CDMX, Profeco, Banxico, CNBV,
+  SIPRES, REDECO, el 088."""
+
 SCHEMA_LEER = {
     "type": "object",
     "properties": {
@@ -194,10 +219,16 @@ def analizar(datos: dict, carpeta: Path, con_web: bool = True) -> dict:
     ficha = datos["ficha"]
     tema, angulo = ficha["title"], ficha.get("angulo", "")
     resultados, conteo = [], {}
+    fraudes = _es_fraudes()
     if con_web and buscar_web.disponible():
         consultas = list(dict.fromkeys(q.strip() for q in [
             angulo, f"{tema} {angulo}", f"{tema} novedades", f"{tema} reddit opiniones", f"{tema} guía",
             f"{tema} curiosidades", f"{tema} mejores", f"{tema} 2026"] if q.strip()))[:8]
+        if fraudes:  # 🐑 todo en México: casos, cómo opera y qué hacer
+            consultas = list(dict.fromkeys(q.strip() for q in [
+                f"{angulo} México" if angulo else "", f"{tema} México", f"{tema} México víctima denuncia",
+                f"{tema} cómo opera México", f"{tema} Condusef", f"{tema} Policía Cibernética SSPC",
+                f"{tema} qué hacer si ya caí México", f"{tema} México 2026"] if q.strip()))[:8]
         print(f"  · buscando en internet ({', '.join(buscar_web.proveedores())}): {len(consultas)} búsquedas")
         resultados, conteo = buscar_web.buscar(consultas)
         _gastar("investigar", conteo, f"Google ({sum(conteo.values())} búsquedas)")
@@ -205,7 +236,7 @@ def analizar(datos: dict, carpeta: Path, con_web: bool = True) -> dict:
                          for i, r in enumerate(resultados[:60]))
     print("  · armando expediente del tema")
     leido = claude.json_estructurado(
-        SISTEMA_LEER + lecciones.para("investigador"),
+        SISTEMA_LEER + (LEER_FRAUDES if fraudes else "") + lecciones.para("investigador"),
         f"TEMA: {tema}\nENFOQUE DEL VIDEO: {angulo}\nFORMATO: {ficha.get('formato', '')}\n\n"
         + (f"RESULTADOS DE BÚSQUEDA:\n{lista}" if lista else
            "No hubo búsqueda en internet: usa solo lo que sepas con seguridad, url vacía, y pon en por_verificar "
@@ -214,8 +245,9 @@ def analizar(datos: dict, carpeta: Path, con_web: bool = True) -> dict:
     urls = {r["url"]: r["titulo"] for r in resultados}
     textos = {r["url"]: (r.get("texto") or "").lower() for r in resultados}
     validos = (lambda u: u in urls) if urls else (lambda u: True)
-    puntos = [p for p in leido["puntos"] if validos(p["url"])]
-    curiosidades = [c for c in leido["curiosidades"] if validos(c["url"])]
+    fuera = lambda t: "[EXTRANJERO]" in (t or "").upper()  # 🐑 lo de otro país no entra al expediente
+    puntos = [p for p in leido["puntos"] if validos(p["url"]) and not fuera(p["titulo"])]
+    curiosidades = [c for c in leido["curiosidades"] if validos(c["url"]) and not fuera(c["dato"])]
     comentarios = []
     for c in leido["comentarios"]:
         frag = c["texto"].lower()[:60]

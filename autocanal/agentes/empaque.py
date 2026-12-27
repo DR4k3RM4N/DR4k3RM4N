@@ -46,7 +46,15 @@ NICHO = {
             "promesa contra realidad, advertir antes de que pierdas tiempo.",
     "fraudes": "Este canal: alertas de fraude y montadeudas en México. Lo que jala: la amenaza concreta y cercana "
                "('te exhiben con tus contactos'), el nombre de la app o la estafa, protegerse ('haz esto si ya "
-               "caíste'), la urgencia de esta semana. Colores de alerta. Lanudo (el borrego) asustado o enojado.",
+               "caíste'), la urgencia de esta semana. Colores de alerta. Lanudo (el borrego) asustado o enojado.\n"
+               "TÍTULOS DE ESTE CANAL: el nombre de la app o de la estafa en las primeras palabras; una cantidad en "
+               "pesos o un dato concreto cuando lo haya en el video. Prohibidas las fórmulas genéricas como 'no le "
+               "piques', 'lo que tienes que saber', 'esto te interesa'. Todo en México y en pesos.\n"
+               "MINIATURAS DE ESTE CANAL: cada uno de los 3 paquetes lleva una COMPOSICIÓN distinta (campo "
+               "composicion): 'captura' = la captura grande del SMS/chat/app de la trampa con el texto a un lado; "
+               "'cifra' = la cifra en pesos gigante (texto_miniatura es esa cifra, ej. '$8,000'); 'mascota' = Lanudo "
+               "con una emoción clara (emocion_lanudo) mirando al texto. Que se lea en tamaño celular. Sello: máximo "
+               "12 caracteres (1-2 palabras).",
     "libre": "",
 }
 
@@ -61,7 +69,7 @@ SCHEMA = {
             "properties": {
                 "titulo": {"type": "string", "description": "Máx. 60 caracteres"},
                 "texto_miniatura": {"type": "string", "description": "2-4 palabras, completa el título sin repetirlo"},
-                "sello": {"type": "string", "description": "1-2 palabras para el sello de la miniatura"},
+                "sello": {"type": "string", "description": "1-2 palabras para el sello de la miniatura, máx. 12 caracteres"},
                 "escena_miniatura": {"type": "string", "description": "Qué se ve: personaje y emoción, elemento clave"},
                 "angulo": {"type": "string", "enum": ["emocion", "prueba_cifra", "contraste", "urgencia", "curiosidad"]},
                 "por_que": {"type": "string", "description": "Por qué daría clic Y se quedaría viendo, en una frase"},
@@ -75,7 +83,33 @@ SCHEMA = {
     "additionalProperties": False,
 }
 
+# fraudes: cada paquete dice cómo se arma su miniatura (para que las 3 no salgan con la misma plantilla)
+_PAQ = SCHEMA["properties"]["paquetes"]
+SCHEMA_FRAUDES = {**SCHEMA, "properties": {**SCHEMA["properties"], "paquetes": {**_PAQ, "items": {
+    **_PAQ["items"],
+    "properties": {**_PAQ["items"]["properties"],
+                   "composicion": {"type": "string", "enum": ["captura", "cifra", "mascota"],
+                                   "description": "Cómo se arma la miniatura; una distinta en cada paquete"},
+                   "emocion_lanudo": {"type": "string",
+                                      "enum": ["asustado", "enojado", "preocupado", "sorprendido", "pensando"],
+                                      "description": "Emoción de Lanudo (sobre todo en composicion 'mascota')"}},
+    "required": _PAQ["items"]["required"] + ["composicion", "emocion_lanudo"]}}}}
+
 SELLOS_APP = ("NO PAGA", "CUIDADO", "SÍ PAGA", "¿PAGA?")
+SELLO_MAX = 12
+
+
+def recortar_sello(sello: str, maximo: int = SELLO_MAX) -> str:
+    """El sello en mayúsculas, máx. 2 palabras y `maximo` caracteres cortando por palabra completa (nunca a media
+    palabra: si la primera ya es más larga, se queda entera y la miniatura achica la letra)."""
+    palabras = (sello or "").upper().split()[:2]
+    salida = ""
+    for p in palabras:
+        prueba = f"{salida} {p}".strip()
+        if salida and len(prueba) > maximo:
+            break
+        salida = prueba
+    return salida
 
 
 def para_guionista(canal: str | None = None) -> str:
@@ -109,7 +143,7 @@ def empacar(guion: dict, resumen_video: str, canal: str | None = None, notas: st
            if recientes else "")
         + "\n\nHaz la lluvia de 10 conceptos y quédate con los 3 mejores paquetes, muy distintos entre sí. Cada uno "
           "debe cumplirse en los primeros 30 segundos del video. Solo datos que estén en el video.",
-        SCHEMA, tarea="guion", que="empaque (títulos y miniaturas)")
+        SCHEMA_FRAUDES if info.get("nicho") == "fraudes" else SCHEMA, tarea="guion", que="empaque (títulos y miniaturas)")
     paquetes = [p for p in r["paquetes"] if p["titulo"].strip()][:3]
     if not paquetes:
         return guion
@@ -127,7 +161,7 @@ def empacar(guion: dict, resumen_video: str, canal: str | None = None, notas: st
         if sello in SELLOS_APP:
             guion["sello_miniatura"] = sello
     elif sello:
-        guion["sello_miniatura"] = sello[:14]
+        guion["sello_miniatura"] = recortar_sello(sello)  # por palabra completa (antes [:14] dejaba «ALERTA DICIEMB»)
     return guion
 
 

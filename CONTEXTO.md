@@ -690,6 +690,14 @@ afiliado/creador**. Lo que ya se sabe y lo que conviene:
   del canal y títulos recientes; reordena `titulos`/`textos_miniatura`. `ligar_miniaturas` une cada paquete con su
   miniatura y pone primero el de la miniatura elegida. Revisión: bloque 🎁 Empaque + guía de Prueba A/B en Studio
   (la API no crea pruebas A/B). Paola propone `miniatura_idea` con cada idea (tarjeta 🖼️) y va en las notas del proyecto.
+- **🐑 Calidad Cuida Tu Lana (dic 2026, solo nicho fraudes)**: sello por palabra completa ≤12 car. (`empaque.recortar_sello`;
+  antes `[:14]` dejaba «ALERTA DICIEMB») y la letra del sello se achica si no cabe (`graficos._sello`). `temas`: búsquedas
+  con «México», 15 imágenes (SMS/chat/Play Store/notas/Condusef) y lo extranjero marcado `[EXTRANJERO]` se descarta
+  (`LEER_FRAUDES`). Guion: `guionista.REGLAS_FRAUDES` (caso en pesos → cómo opera → señales → qué hacer, máx. 2
+  reganchos, sin metacomentarios, imagen ≤2 escenas) + `fallas_fraudes` (euro/España/Guardia Civil/«primera persona»,
+  >2 reganchos, «espérate» >1) → se rehace una vez. Empaque `SCHEMA_FRAUDES` con `composicion` (captura|cifra|mascota) y
+  `emocion_lanudo`; `canal.miniatura` dibuja cada paquete con la suya. `analitica.ciclo` avisa en el log si al token le
+  falta el permiso de estadísticas (por eso `titulos_que_jalan` sale vacío). Apps/quienmato sin cambios en el guion.
 - **🪪 Identidad del canal** (`agentes/identidad.py`, Estilo → sección por canal del selector del manual): genera
   portada 2560×1440 (todo en la zona segura 1546×423; mascota del canal), foto de perfil 800×800 y descripción (fija
   y revisada para «fraudes»; con Claude para los demás). «Poner en YouTube» = `channelBanners.insert` +

@@ -275,12 +275,76 @@ def _flecha(d, desde, hasta, color, grosor=22):
     d.polygon([(x1, y1), izq, der], fill=color)
 
 
+def _sello(d, sello: str, caja, sy: float, acento) -> None:
+    """El sello centrado bajo la caja del texto; si no cabe a lo ancho, achica la letra (nunca se corta)."""
+    MH = 720
+    color_sello = COLOR_SELLO.get(sello, acento)
+    tam = 62
+    fs = fuente(tam)
+    while tam > 30 and d.textlength(sello, font=fs) > (caja[2] - caja[0]) - 48:
+        tam -= 4
+        fs = fuente(tam)
+    bw = d.textlength(sello, font=fs)
+    sx = (caja[0] + caja[2]) / 2 - bw / 2
+    sy = max(20, min(MH - 100, sy))
+    d.rounded_rectangle([sx - 24, sy, sx + bw + 24, sy + 92], 18, fill=color_sello)
+    claro = sum(color_sello[:3]) > 520
+    d.text((sx, sy + 12 + (62 - tam) // 2), sello, font=fs, fill=(0, 0, 0) if claro else BLANCO)
+
+
+def _miniatura_alterna(texto: str, sello: str, captura, cara, spec: dict, destino: Path, composicion: str,
+                       espejo: bool) -> Path:
+    """🐑 Composiciones de fraudes: 'captura' = el SMS/chat grande y nítido con el texto a un lado;
+    'cifra' = la cifra gigante sobre degradado de alerta con la mascota chica en la esquina."""
+    MW, MH = 1280, 720
+    acento = _rgb(spec["color_acento"], (255, 59, 48))
+    color, borde = _rgb(spec["color_texto"], AMARILLO), _rgb(spec["color_borde_texto"], (0, 0, 0))
+    t = " ".join(texto.split()[:spec["palabras_max"] + 2]).upper()
+    if composicion == "captura" and captura is not None:
+        img = fondo_desenfocado(captura, (MW, MH), oscuro=0.6)
+        d = ImageDraw.Draw(img)
+        alto = 660
+        pieza = captura.resize((int(captura.width * alto / captura.height), alto))
+        if pieza.width > 600:  # capturas anchas: se limita el ancho
+            pieza = captura.resize((600, int(captura.height * 600 / captura.width)))
+        pieza = redondear(pieza, 28)
+        px = 40 if espejo else MW - pieza.width - 40
+        py = (MH - pieza.height) // 2
+        img.paste(pieza, (px, py), pieza)
+        d.rounded_rectangle([px - 8, py - 8, px + pieza.width + 8, py + pieza.height + 8], 34, outline=acento, width=10)
+        caja = (px + pieza.width + 50, 60, MW - 40, MH - 170) if espejo else (40, 60, px - 50, MH - 170)
+        y_fin, _ = _texto_en_caja(d, t, caja, 150, color, borde, True)
+    else:  # 'cifra' (o 'captura' sin imagen)
+        a, b = _rgb(spec["color_fondo"], (30, 27, 46)), _rgb(spec["color_fondo_2"], (229, 57, 53))
+        img = Image.new("RGB", (MW, MH))
+        d = ImageDraw.Draw(img)
+        for x in range(MW):
+            k = x / MW
+            d.line([(x, 0), (x, MH)], fill=tuple(int(a[i] + (b[i] - a[i]) * k) for i in range(3)))
+        if cara is not None:
+            cara = cara.resize((int(cara.width * 270 / cara.height), 270))
+            img.paste(cara, (MW - cara.width - 10 if espejo else 10, MH - cara.height + 10), cara)
+        caja = (60, 30, MW - 60, 470)
+        y_fin, _ = _texto_en_caja(d, t, caja, 260, color, borde, True)
+    if sello:
+        _sello(d, sello, caja, min(MH - 110, y_fin + 20), acento)
+    if "marco" in spec["elementos"]:
+        d.rectangle([0, 0, MW - 1, MH - 1], outline=acento, width=16)
+    img.convert("RGB").save(destino, quality=92)
+    return destino
+
+
 def miniatura(texto: str, sello: str, icono_ruta: str | None, captura_ruta: str | None, destino: Path,
-              spec: dict | None = None, cara_ruta: str | None = None, espejo: bool = False) -> Path:
+              spec: dict | None = None, cara_ruta: str | None = None, espejo: bool = False,
+              composicion: str = "") -> Path:
     """Miniatura 1280x720 siguiendo el estilo `spec` (lo que Dani aprendió de tus referencias).
-    `espejo` invierte los lados (para sacar otra opción)."""
+    `espejo` invierte los lados (para sacar otra opción). `composicion` ('captura' | 'cifra', solo fraudes)
+    arma otra escena; vacío = la de siempre."""
     MW, MH = 1280, 720
     spec = {**ESTILO_DEFECTO, **(spec or {})}
+    if composicion in ("captura", "cifra"):
+        return _miniatura_alterna(texto, sello, abrir(captura_ruta), abrir(cara_ruta), spec, destino, composicion,
+                                  espejo)
     if cara_ruta is None:
         # sin tu cara, la mascota del canal sale en la miniatura
         for c in (config.ESTILO_DIR / "cara.png", config.ASSETS / "cara.png", config.ESTILO_DIR / "mascota.png"):
@@ -364,15 +428,9 @@ def miniatura(texto: str, sello: str, icono_ruta: str | None, captura_ruta: str 
 
     # sello (NO PAGA, CUIDADO…) debajo del texto
     if sello:  # en videos de temas libres puede ir vacío o ser cualquier palabra ("TOP 5", "NUEVO")
-        color_sello = COLOR_SELLO.get(sello, acento)
-        fs = fuente(62)
-        bw = d.textlength(sello, font=fs)
-        sx = (caja_texto[0] + caja_texto[2]) / 2 - bw / 2
         sy = min(MH - 110, max(y_fin + 10, MH - 160)) if not vertical else y_sello
         sy = max(20, min(MH - 100, sy))
-        d.rounded_rectangle([sx - 24, sy, sx + bw + 24, sy + 92], 18, fill=color_sello)
-        claro = sum(color_sello[:3]) > 520
-        d.text((sx, sy + 12), sello, font=fs, fill=(0, 0, 0) if claro else BLANCO)
+        _sello(d, sello, caja_texto, sy, acento)
 
     if "flecha" in spec["elementos"] and icono is not None and not vertical:
         hacia_izq = caja_texto[0] > ix

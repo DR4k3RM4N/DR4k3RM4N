@@ -168,6 +168,50 @@ SOLO_GRABACION = """FORMATO 100% GRABACIÓN DE PANTALLA (así es este canal; man
 SYSTEM += REGLAS_TABLA
 SYSTEM_TEMA += REGLAS_TABLA
 
+# 🐑 solo canales de nicho «fraudes» (Cuida Tu Lana); mandan sobre lo de arriba
+REGLAS_FRAUDES = """
+REGLAS DE ESTE CANAL (alertas de fraude en MÉXICO; mandan sobre todo lo de arriba):
+- Todo en contexto mexicano y en pesos. Si un dato, cifra, institución o caso es de otro país (España, Argentina,
+  EE. UU.…: euros, Guardia Civil, Policía Nacional, SEUR…), NO se usa. Instituciones válidas: Condusef, SSPC /
+  Policía Cibernética, Consejo Ciudadano de la CDMX, Profeco, Banxico, CNBV, SIPRES, REDECO, el 088.
+- El gancho abre con un CASO concreto tomado del expediente (reseñas, notas o denuncias): quién o qué situación, la
+  app o la estafa con su nombre, la cantidad en pesos y qué le pasó. Si el expediente no trae un caso real, usa una
+  situación en segunda persona claramente hipotética ("imagina que te llega…") sin inventar nombres ni cifras.
+- Estructura: caso → cómo opera la trampa paso a paso (con lo que se ve: el SMS, el chat, la app) → por qué funciona
+  → señales para detectarla → qué hacer si ya caíste (pasos concretos e instituciones de México) → cierre.
+- Máximo 2 escenas "regancho" en todo el video. Cada promesa ("la señal que nadie mira", "el error que todos
+  cometen") se cumple en las 2 escenas siguientes. No repitas la misma fórmula ("espérate…") más de una vez.
+- Prohibido narrar instrucciones o comentarios sobre el guion ("en primera persona", "te la doy con su fuente",
+  "según el expediente", "aquí va mi opinión"): solo lo que diría el creador a cámara.
+- Cero relleno: cada consejo se dice una sola vez; no repitas el mismo consejo en varias escenas.
+- Imágenes: no uses la misma imagen (mismo indice) en más de 2 escenas. Si hay pocas imágenes, usa tarjetas "dato"
+  variadas (cifras, pasos, la señal) en lugar de repetir una imagen.
+- Sello de miniatura: máximo 12 caracteres (1-2 palabras)."""
+
+_PROHIBIDAS_FRAUDES = {"euro": r"\beuros?\b", "España": r"\bespaña\b", "Guardia Civil": r"guardia civil",
+                       "Policía Nacional": r"polic[ií]a nacional", "primera persona": r"primera persona",
+                       "te la doy con su fuente": r"con su fuente", "según el expediente": r"seg[uú]n (el|mi) expediente"}
+
+
+def fallas_fraudes(guion: dict) -> list[str]:
+    """Lo que un guion de fraudes NO puede traer (se revisa en Python después de generarlo)."""
+    import re
+    from collections import Counter
+
+    escenas = guion.get("escenas") or []
+    texto = " ".join(e.get("narracion") or "" for e in escenas).lower()
+    fallas = [f"la narración dice «{nombre}» (contexto extranjero o instrucción narrada)"
+              for nombre, patron in _PROHIBIDAS_FRAUDES.items() if re.search(patron, texto)]
+    reganchos = sum(1 for e in escenas if e.get("momento") == "regancho")
+    if reganchos > 2:
+        fallas.append(f"hay {reganchos} escenas regancho (máximo 2)")
+    esperate = len(re.findall(r"esp[ée]rate", texto))
+    if esperate > 1:
+        fallas.append(f"«espérate» sale {esperate} veces (máximo 1)")
+    usos = Counter(e.get("indice") for e in escenas if e.get("visual") in ("imagen", "captura"))
+    fallas += [f"la imagen {i} se usa en {n} escenas (máximo 2; usa tarjetas 'dato')" for i, n in usos.items() if n > 2]
+    return fallas
+
 
 def _pedido_tema(ficha: dict, expediente: dict, clips: list[dict], minutos: int, notas: str) -> str:
     exp = {k: v for k, v in expediente.items() if k not in ("informe_web", "fuentes_web")}
@@ -212,13 +256,27 @@ def escribir(ficha: dict, expediente: dict, clips: list[dict], minutos: int = 6,
     nombre = canales.get(canal).get("nombre")
     if canal != canales.PRINCIPAL and nombre:  # el guion es para el canal del video
         base = base.replace(f'"{config.CANAL_NOMBRE}"', f'"{nombre}"')
+    es_fraudes = canales.get(canal).get("nicho") == "fraudes"
+    if es_fraudes:
+        base += REGLAS_FRAUDES
     sistema = (base + empaque.para_guionista(canal) + "\n\n" + manual.para_agente()
                + lecciones.para("guionista", "disenadora"))
+    esquema = SCHEMA_TEMA if es_tema else SCHEMA
+    r = claude.json_estructurado(sistema, pedido, esquema, tarea="guion")
+    if es_fraudes:  # 🐑 revisión en Python: si trae fallas, se rehace UNA vez con la lista
+        fallas = fallas_fraudes(r)
+        if fallas:
+            print(f"  · el guion trae fallas ({'; '.join(fallas)}); lo rehago una vez", flush=True)
+            try:
+                r2 = claude.json_estructurado(
+                    sistema, pedido + "\n\nTU VERSIÓN ANTERIOR TENÍA ESTAS FALLAS (corrígelas todas):\n- "
+                    + "\n- ".join(fallas), esquema, tarea="guion")
+                if len(fallas_fraudes(r2)) <= len(fallas):
+                    r = r2
+            except Exception as exc:  # noqa: BLE001 — si el reintento falla, se queda el primero
+                print(f"  · aviso: no pude rehacer el guion ({exc})", flush=True)
     if es_tema:
-        r = claude.json_estructurado(sistema, pedido, SCHEMA_TEMA, tarea="guion")
-        r["sello_miniatura"] = (r.get("sello_miniatura") or "").upper()[:14]
-    else:
-        r = claude.json_estructurado(sistema, pedido, SCHEMA, tarea="guion")
+        r["sello_miniatura"] = empaque.recortar_sello(r.get("sello_miniatura") or "")
     # 🎁 el empaque: 3 paquetes de título + miniatura, calificados con la guía y con tus números
     try:
         resumen = (f"{'Tema' if es_tema else 'App'}: {ficha['title']}. Enfoque: {expediente.get('angulo', '')}. "

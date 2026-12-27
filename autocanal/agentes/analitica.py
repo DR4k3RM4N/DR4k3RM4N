@@ -360,6 +360,9 @@ def rescatar(canal: str, avisar=None) -> list[str]:
 # ---------- 4) para la oficina ----------
 def ciclo(canal: str, avisar=None) -> dict:
     r = actualizar(canal)
+    if r.get("error") == "falta_permiso":  # sin esto el empaque se queda sin «títulos que jalan», sin avisar
+        print(f"  · aviso resultados {canal}: su permiso de YouTube no incluye estadísticas; corre "
+              f"`canal.py autorizar-youtube --canal {canal} --de-nuevo` y habilita YouTube Analytics API", flush=True)
     if r.get("videos"):
         try:
             nuevo = aprender(canal)

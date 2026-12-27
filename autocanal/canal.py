@@ -229,7 +229,21 @@ class Produccion:
         caps = self.imagenes.get("capturas") or []
         textos = [t for t in (self.guion.get("textos_miniatura") or []) if t.strip()] or [self.guion["texto_miniatura"]]
         opciones = []
-        for i in range(n):
+        paquetes = [p for p in (self.guion.get("paquetes") or []) if p.get("composicion")]
+        if canales.get(canal).get("nicho") == "fraudes" and paquetes:
+            # 🐑 fraudes: cada paquete con su composición (captura / cifra / mascota), no siempre la misma plantilla
+            from agentes import empaque
+            for i, paq in enumerate(paquetes[:max(n, 1)]):
+                p = self.carpeta / f"miniatura_{i + 1}.jpg"
+                comp = paq["composicion"]
+                cara = (str(canales.mascota(canal, paq.get("emocion_lanudo") or "asustado"))
+                        if canales.mascota(canal) else None)
+                graficos.miniatura(paq["texto_miniatura"], empaque.recortar_sello(paq.get("sello") or "")
+                                   or self.guion["sello_miniatura"], self.imagenes.get("icono"),
+                                   caps[i % len(caps)] if caps else None, p, spec, espejo=comp == "mascota",
+                                   cara_ruta=cara, composicion=comp)
+                opciones.append({"archivo": p.name, "texto": paq["texto_miniatura"]})
+        for i in range(n if not opciones else 0):
             texto = textos[i % len(textos)]
             espejo = i >= len(textos) or (i == 1 and len(textos) == 1)
             captura = caps[i % len(caps)] if caps else None
