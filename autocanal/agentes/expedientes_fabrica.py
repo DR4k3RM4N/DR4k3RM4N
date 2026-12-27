@@ -336,7 +336,7 @@ def investigar(tema: dict) -> dict:
     else:
         if not buscar_web.disponible():
             raise RuntimeError("Falta la clave de Serper (o Tavily) en el .env del servidor para investigar.")
-        resultados, _ = buscar_web.buscar(consultas, por_consulta=5)
+        resultados, _ = buscar_web.buscar(consultas, por_consulta=5, respaldo=True)
         from concurrent.futures import ThreadPoolExecutor
         malos = ("youtube.", "tiktok.", "facebook.", "instagram.", "x.com", "twitter.")
         urls, dominios = [], {}

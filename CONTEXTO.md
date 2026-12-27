@@ -767,6 +767,7 @@ afiliado/creador**. Lo que ya se sabe y lo que conviene:
   Los de "revision" + `cupo` ya están aprobados: la Bandeja no los cuenta (ni el numerito) y salen aparte en «⏳ En fila
   para YouTube»; el chip dice «En fila para YouTube»; director (`en_fila_youtube`), Paola y Telegram tampoco los
   cuentan como «esperan tu revisión». El estado interno no cambia (lo usa `_reintentar_cupo`).
+- **🔎 Si Serper y Tavily se quedan sin cuota**: descansan 6 h (`buscar_web._pedir`) y `buscar(respaldo=True)` busca con tu plan (`claude.buscar_con_plan`, WebSearch, nunca la API; `de="plan"` = resumen, no cita); `temas._completar_imagenes` saca imágenes de esas páginas y `_reintentar_busqueda` (cada 10 min) reintenta los trabados (3 veces, cada 6 h) y descarta repetidos.
 - **🖥️ Varias ediciones a la vez por compu**: la compu manda `capacidad` (auto: 3 con NVENC, 2 con ≥12 hilos, 1; o
   `SALA_A_LA_VEZ`) y `libres`; la sala le asigna varios trabajos en `c["activos"]` y responde `trabajos` (lista); la
   compu corre cada uno en su hilo (`arrancar`). Sala/compu viejas siguen con un trabajo. El servidor ya no se lleva

@@ -142,7 +142,8 @@ def _juntar_senales(plan: dict) -> dict:
     def google():
         if not buscar_web.disponible():
             return [], {}
-        return buscar_web.buscar(plan["consultas_google"][:8], por_consulta=6, max_texto=350, reciente="m")
+        return buscar_web.buscar(plan["consultas_google"][:8], por_consulta=6, max_texto=350, reciente="m",
+                                 respaldo=True)
 
     def news():
         return buscar_web.noticias(plan["consultas_noticias"][:3], reciente="m")

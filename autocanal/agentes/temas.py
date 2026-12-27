@@ -9,11 +9,12 @@ Ids de proyecto: "tema:<slug>" (la carpeta guarda tema, enfoque y formato en ori
 """
 from __future__ import annotations
 
+import html
 import json
 import re
 from io import BytesIO
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 from . import buscar_web, claude, config, manual, playstore
 from . import lecciones
@@ -82,7 +83,7 @@ def ideas(tema: str, angulo: str = "", pedido: str = "", guia: str = "", cuantas
     if buscar_web.disponible():
         s = buscar_web.seo(tema)
         noticias, conteo = buscar_web.buscar([f"{tema} novedades", f"{tema} {angulo}".strip() if angulo else f"{tema} reddit"],
-                                             por_consulta=5, max_texto=250)
+                                             por_consulta=5, max_texto=250, respaldo=True)
         conteo = {**conteo}
         prov = "serper" if buscar_web.SERPER else "tavily"
         conteo[prov] = conteo.get(prov, 0) + s["busquedas"]
@@ -171,6 +172,133 @@ def recolectar(app_id: str, carpeta: Path, origen: dict) -> dict:
     return {"ficha": ficha, "resenas": [], "imagenes": imagenes}
 
 
+# ---------- 🖼️ completar imágenes (cuando Google Imágenes no contestó) ----------
+MIN_IMAGENES = 4
+_META = ("og:image", "og:image:url", "og:image:secure_url", "twitter:image", "twitter:image:src")
+
+
+def _bajar(url: str, tope: int) -> tuple[bytes, str]:
+    """Baja hasta `tope` bytes de una página o imagen pública (http/https, nunca direcciones internas, tampoco al
+    redirigir). Devuelve (contenido, url final)."""
+    import ipaddress
+    import socket
+    import time
+
+    import requests
+
+    limite = time.time() + 20
+    for _ in range(4):
+        p = urlparse(url)
+        if p.scheme not in ("http", "https") or not p.hostname:
+            raise ValueError("dirección no válida")
+        ips = {x[4][0].split("%")[0] for x in socket.getaddrinfo(p.hostname, None)}
+        if not ips or not all(ipaddress.ip_address(ip).is_global for ip in ips):
+            raise ValueError("dirección interna")
+        with requests.get(url, timeout=8, stream=True, allow_redirects=False, headers={"User-Agent": "Mozilla/5.0"}) as r:
+            if r.is_redirect:
+                url = urljoin(url, r.headers["Location"])
+                continue
+            r.raise_for_status()
+            datos = b""
+            for trozo in r.iter_content(65536):
+                datos += trozo
+                if len(datos) >= tope or time.time() > limite:
+                    break
+            return datos[:tope], url
+    raise ValueError("demasiadas redirecciones")
+
+
+def _imagenes_de_pagina(url: str) -> list[str]:
+    """La imagen con la que la página se presenta al compartirla (og:image / twitter:image)."""
+    crudo, final = _bajar(url, 1_500_000)
+    halladas = {}
+    for meta in re.findall(r"<meta\b[^>]*>", crudo.decode("utf-8", errors="replace"), re.I):
+        atributos = {k.lower(): v.strip("\"'") for k, v in re.findall(r"([\w:-]+)\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s>]+)", meta)}
+        nombre = (atributos.get("property") or atributos.get("name") or "").lower()
+        if nombre in _META and atributos.get("content"):
+            halladas.setdefault(nombre, urljoin(final, html.unescape(atributos["content"]).strip()))
+    return list(dict.fromkeys(halladas[k] for k in _META if k in halladas))
+
+
+def _completar_imagenes(datos: dict, carpeta: Path, resultados: list[dict]) -> int:
+    """El video se quedó con pocas imágenes: otra vez Google Imágenes y, si no alcanza, las de las páginas que salieron
+    en la búsqueda. Actualiza `datos` y los archivos de la carpeta. Devuelve cuántas hay."""
+    from PIL import Image
+
+    ficha = datos["ficha"]
+    datos["imagenes"] = datos.get("imagenes") or {"icono": None, "portada": None, "capturas": []}
+    imagenes = datos["imagenes"]
+    capturas = list(imagenes.get("capturas") or [])
+    antes, tope = len(capturas), 15 if _es_fraudes() else 8
+    tema, angulo = ficha["title"], ficha.get("angulo", "")
+    img = carpeta / "img"
+    img.mkdir(parents=True, exist_ok=True)
+    print(f"  · solo hay {antes} imágenes: busco más", flush=True)
+
+    def huella(im) -> bytes:  # la misma imagen en otro tamaño da la misma huella
+        chica = im.convert("L").resize((8, 8)).tobytes()
+        return bytes(b > sum(chica) / 64 for b in chica)
+
+    vistas, huellas = set(), set()
+    for c in capturas:
+        try:
+            with Image.open(c) as im:
+                huellas.add(huella(im))
+        except Exception:  # noqa: BLE001 — una captura vieja que no abre no estorba
+            pass
+
+    def agregar(url: str) -> bool:
+        if not url or url in vistas:
+            return False
+        vistas.add(url)
+        try:
+            im = Image.open(BytesIO(_bajar(url, 15_000_000)[0])).convert("RGB")
+            h = huella(im)
+            if min(im.size) < 300 or h in huellas:
+                return False
+            k = len(capturas) + 1
+            while (img / f"captura_{k}.jpg").exists():
+                k += 1
+            im.save(img / f"captura_{k}.jpg", quality=90)
+        except Exception:  # noqa: BLE001 — imagen rota o protegida: se salta
+            return False
+        huellas.add(h)
+        capturas.append(str(img / f"captura_{k}.jpg"))
+        return True
+
+    con_resultados = 0
+    for q in (f"{tema} {angulo}"[:120], f"{tema} México" if _es_fraudes() else tema):
+        candidatas = buscar_web.imagenes(q, 12)
+        con_resultados += bool(candidatas)
+        for x in candidatas:
+            if len(capturas) < tope:
+                agregar(x["url"])
+    _gastar("investigar", {"serper" if buscar_web.SERPER else "tavily": con_resultados},
+            f"Google Imágenes ({con_resultados} búsquedas)")
+    for r in resultados[:15] if len(capturas) < MIN_IMAGENES else []:
+        if len(capturas) >= tope:
+            break
+        try:
+            for url in _imagenes_de_pagina(r["url"]):
+                if agregar(url):
+                    break  # una por página
+        except Exception:  # noqa: BLE001 — una página que no abre no detiene nada
+            continue
+
+    if len(capturas) > antes:
+        if not imagenes.get("icono") or not Path(imagenes["icono"]).exists():  # recorte cuadrado de la primera
+            with Image.open(capturas[antes]) as im:
+                lado = min(im.size)
+                x0, y0 = (im.width - lado) // 2, (im.height - lado) // 2
+                im.crop((x0, y0, x0 + lado, y0 + lado)).resize((512, 512)).save(img / "icono.png")
+            imagenes["icono"] = str(img / "icono.png")
+        imagenes["capturas"], ficha["screenshots"] = capturas, list(capturas)
+        playstore.guardar(carpeta, "ficha.json", ficha)
+        playstore.guardar(carpeta, "imagenes.json", imagenes)
+    print(f"  · quedaron {len(capturas)} imágenes", flush=True)
+    return len(capturas)
+
+
 SISTEMA_LEER = """Eres investigador de un canal de YouTube en español. Te paso resultados de Google sobre un tema \
 y el enfoque del video. Saca lo que sirve para ESE video: datos concretos, cifras, fechas, nombres, cambios \
 recientes, opiniones de la comunidad y curiosidades.
@@ -230,8 +358,12 @@ def analizar(datos: dict, carpeta: Path, con_web: bool = True) -> dict:
                 f"{tema} cómo opera México", f"{tema} Condusef", f"{tema} Policía Cibernética SSPC",
                 f"{tema} qué hacer si ya caí México", f"{tema} México 2026"] if q.strip()))[:8]
         print(f"  · buscando en internet ({', '.join(buscar_web.proveedores())}): {len(consultas)} búsquedas")
-        resultados, conteo = buscar_web.buscar(consultas)
+        resultados, conteo = buscar_web.buscar(consultas, respaldo=True)
         _gastar("investigar", conteo, f"Google ({sum(conteo.values())} búsquedas)")
+        if len((datos.get("imagenes") or {}).get("capturas") or []) < MIN_IMAGENES:
+            n = _completar_imagenes(datos, carpeta, resultados)
+            if fraudes and n < MIN_IMAGENES:  # antes de gastar en el expediente: nada de videos pelones
+                raise RuntimeError(f"La búsqueda en internet falló: no junté imágenes suficientes ({n} de {MIN_IMAGENES}).")
     lista = "\n\n".join(f"[{i}] {r['titulo']} — {r['url']}\n{r.get('fecha', '')} {r['texto']}"
                          for i, r in enumerate(resultados[:60]))
     print("  · armando expediente del tema")
@@ -243,7 +375,8 @@ def analizar(datos: dict, carpeta: Path, con_web: bool = True) -> dict:
            "todo lo que pueda estar desactualizado."),
         SCHEMA_LEER, tarea="leer_web", que="investigar tema")
     urls = {r["url"]: r["titulo"] for r in resultados}
-    textos = {r["url"]: (r.get("texto") or "").lower() for r in resultados}
+    # comentarios textuales: nunca de lo que se buscó con tu plan (su texto es un resumen, no palabras de un usuario)
+    textos = {r["url"]: (r.get("texto") or "").lower() for r in resultados if r.get("de") != "plan"}
     validos = (lambda u: u in urls) if urls else (lambda u: True)
     fuera = lambda t: "[EXTRANJERO]" in (t or "").upper()  # 🐑 lo de otro país no entra al expediente
     puntos = [p for p in leido["puntos"] if validos(p["url"]) and not fuera(p["titulo"])]

@@ -76,7 +76,7 @@ def investigar_google(ficha: dict) -> tuple[str, list[dict], int]:
     investigar_google.comentarios = []
     consultas = consultas_para(ficha)
     print(f"  · buscando en internet ({', '.join(buscar_web.proveedores())}): {len(consultas)} búsquedas")
-    resultados, conteo = buscar_web.buscar(consultas)
+    resultados, conteo = buscar_web.buscar(consultas, respaldo=True)
     gasto = buscar_web.costo(conteo)
     if claude.al_gastar and gasto:
         claude.al_gastar(getattr(claude.contexto, "proyecto", None), getattr(claude.contexto, "etapa", None),
@@ -98,7 +98,8 @@ def investigar_google(ficha: dict) -> tuple[str, list[dict], int]:
             fuentes.append({"titulo": urls[h["url"]] or h["url"], "url": h["url"]})
     hallazgos = "\n".join(f"- [{h['tipo']}] {h['hecho']} ({h['url']})" for h in leido["hallazgos"] if h["url"] in urls)
     # comentarios de usuarios: solo si de verdad aparecen en los resultados (nada inventado)
-    textos = {r["url"]: (r.get("texto") or "").lower() for r in resultados}
+    # (lo que se buscó con tu plan no cuenta: su texto es un resumen, no palabras de un usuario)
+    textos = {r["url"]: (r.get("texto") or "").lower() for r in resultados if r.get("de") != "plan"}
     comentarios = []
     for c in leido.get("comentarios", []):
         frag = c["texto"].lower()[:60]
@@ -190,7 +191,8 @@ def recolectar_web(app_id: str, nombre: str, carpeta: Path) -> dict:
     from PIL import Image
 
     print(f"  · {nombre} no está en Play Store: datos desde Google")
-    resultados, conteo = buscar_web.buscar([f'"{nombre}"', f'"{nombre}" app descargar apk', f'"{nombre}" sitio oficial'], por_consulta=6)
+    resultados, conteo = buscar_web.buscar([f'"{nombre}"', f'"{nombre}" app descargar apk', f'"{nombre}" sitio oficial'], por_consulta=6,
+                                           respaldo=True)
     grandes = ("youtube.", "reddit.", "facebook.", "tiktok.", "instagram.", "play.google.", "x.com", "twitter.", "wikipedia.")
     oficial = next((r for r in resultados if not any(g in r["url"] for g in grandes)), resultados[0] if resultados else {})
     dominio = urlparse(oficial.get("url", "")).netloc.replace("www.", "")

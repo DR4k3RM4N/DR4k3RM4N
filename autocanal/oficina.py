@@ -794,6 +794,7 @@ class Oficina:
                     self.limpiar()
                 if int(time.time() / 60) % 10 == 0:  # ⏳ videos esperando cupo de YouTube
                     self._reintentar_cupo()
+                    self._reintentar_busqueda()  # 🔎 los que tronaron porque no servía la búsqueda en internet
                 self._reanudar_espera_compu()  # ⏸ videos de Cuida Tu Lana esperando tu compu con Claude
             except Exception as exc:  # noqa: BLE001 — la agenda nunca debe morir
                 print(f"aviso: agenda: {exc}")
@@ -1545,7 +1546,9 @@ class Oficina:
         candidatas = [c for c in candidatas if director.permitido(director.categoria_canal(c.get("canal")))]
         mejores = sorted(candidatas, key=lambda c: (director.rango(director.categoria_canal(c.get("canal"))), not c.get("idea_jefe"),
                                                     orden.get(c.get("potencial_vistas"), 3), not c.get("inspiracion")))
-        arrancadas, vistas = [], set()
+        arrancadas = []
+        with self.lock:  # si ya hay un video de lo mismo trabado o en producción, no se arranca otro (salían repetidos)
+            vistas = {p["id"].split("~")[0] for p in self.proyectos.values() if p["estado"] in ("error", "produccion")}
         from agentes import prueba as prueba_mod
         sin_cel = None  # se pregunta una sola vez
         for mejor in mejores:
@@ -1853,6 +1856,39 @@ class Oficina:
                 p["estado"] = "publicando"
                 self._tocar()
             threading.Thread(target=self._publicar, args=(p["id"], n), daemon=True).start()
+
+    def _reintentar_busqueda(self) -> None:
+        """🔎 Cada 10 min: los videos que tronaron al investigar porque falló la búsqueda en internet se reintentan
+        solos, UNO por vuelta (máx. 3 veces cada uno, con 6 h entre intentos). Los repetidos se descartan."""
+        if self.demo:
+            return
+        from agentes import director
+        ahora = time.time()
+        with self.lock:
+            trabados = sorted((p for p in self.proyectos.values() if p["estado"] == "error" and p.get("etapa") == "investigar"
+                               and (p.get("error") or "").startswith("La búsqueda en internet falló")),
+                              key=lambda p: p.get("creado", 0))
+            unicos: dict[str, dict] = {}
+            for p in trabados:
+                if unicos.setdefault(p["id"].split("~")[0], p) is not p:  # ya hay uno más viejo de lo mismo
+                    p["estado"] = "descartado"
+                    self.log.append({"t": ahora, "quien": "productora",
+                                     "texto": f"🗑️ Descarté un repetido que estaba trabado: {p['titulo']}"})
+            if len(unicos) < len(trabados):
+                self._tocar()
+        if self.en_produccion() >= self.a_la_vez():
+            return
+        listos = [p for p in unicos.values() if p.get("reint_busqueda", 0) < 3
+                  and ahora - p.get("reint_busqueda_t", 0) >= 6 * 3600
+                  and director.permitido(director.categoria_canal(p.get("canal")))]
+        if not listos:
+            return
+        p = min(listos, key=lambda p: (p.get("reint_busqueda", 0), p.get("creado", 0)))
+        with self.lock:
+            p["reint_busqueda"], p["reint_busqueda_t"] = p.get("reint_busqueda", 0) + 1, ahora
+        self.decir("productora", f"Reintento {p['titulo']}: se había trabado la búsqueda en internet "
+                                 f"(intento {p['reint_busqueda']} de 3).")
+        self.accion_proyecto(p["id"], "reintentar")
 
     def _reanudar_espera_compu(self) -> None:
         """⏸ Cada minuto: los videos de Cuida Tu Lana que esperan tu compu con Claude siguen desde la edición en
