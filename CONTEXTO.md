@@ -131,6 +131,9 @@ fondo para llenar 16:9. Se automatizó:
   pedazos sin paquete que empiezan con número o sin 3 letras (`_nombre_roto`, «000 MXN»), y `_limpiar_deseos` al
   arrancar descarta las pendientes viejas prohibidas o rotas. Se sumaron casas de apuestas (Caliente, Hard Rock,
   Codere…) a `DESEOS_PROHIBIDAS`; «sports» solo como palabra completa (`DESEOS_PALABRA_COMPLETA`).
+  🐑 (dic 2026) Los anuncios de PRÉSTAMOS (`_es_prestamo`, o `es_prestamo` que marca Iván en `prueba.json`) ya no se
+  descartan: `_ideas_de_prestamos` los guarda como ideas pendientes del canal `fraudes` (Cuida Tu Lana), sin repetir
+  por nombre ni por paquete; los que ya estaban en la lista quedan en `a_fraudes`. El principal sigue sin préstamos.
 
 ## 3e. Miniaturas ilustradas (nov 2026)
 Estilo de Miguel para "Apps que sí pagan" (sus referencias: caricatura 2D vibrante, personaje expresivo con el cel,

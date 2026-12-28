@@ -66,6 +66,15 @@ DESEOS_PROHIBIDAS = ["casino", "slot", "777", "apuesta", "bet", "brazino", "draf
                      "winpot", "bono de bienvenida", "apuestas"]
 DESEOS_PALABRA_COMPLETA = {"sports"}  # estas solo cuentan solas («sports», no «esports» ni «sportsfit»)
 MOTIVO_PROHIBIDA = "regla: sin casinos/apuestas/préstamos/trading"
+# 🐑 Los anuncios de préstamos no van a «Apps que sí pagan», pero sí son ideas para el canal de fraudes (Cuida Tu Lana)
+CANAL_PRESTAMOS = "fraudes"
+PRESTAMO_PALABRAS = ["prestamo", "prestamos", "credito", "creditos", "loan", "loans", "cash max", "cashmax", "moneyman",
+                     "cushqui", "credivenus", "vetafacil", "mexdin"]
+# casinos/apuestas/trading: si trae algo de esto no es préstamo («finanzas» sola no dice ni una cosa ni la otra)
+DESEOS_NO_PRESTAMO = [p for p in DESEOS_PROHIBIDAS if p not in PRESTAMO_PALABRAS and p != "finanzas"]
+PRESTAMO_GENERICAS = {"prestamo", "prestamos", "credito", "creditos", "loan", "loans", "dinero", "efectivo", "rapido",
+                      "rapidos", "personal", "personales", "linea", "online", "instante", "app", "mexico", "de", "en",
+                      "el", "la", "al", "y", "con", "sin", "tu"}  # no distinguen a una app de préstamos de otra
 
 AGENTES = [
     # id, nombre, rol, color de ropa, peinado
@@ -183,7 +192,7 @@ class Oficina:
         threading.Thread(target=self._agenda, daemon=True).start()
         threading.Thread(target=self._ciclo_deseos, daemon=True).start()
         threading.Thread(target=self._ciclo_resultados, daemon=True).start()
-        threading.Thread(target=self._limpiar_deseos, daemon=True).start()  # junta las repetidas que ya había
+        threading.Thread(target=self._arranque_deseos, daemon=True).start()  # junta las repetidas que ya había
         threading.Thread(target=self._ciclo_tampico, daemon=True).start()
         if self.por_reanudar:
             threading.Thread(target=self._reanudar, daemon=True).start()
@@ -1006,7 +1015,9 @@ class Oficina:
             except (OSError, json.JSONDecodeError):
                 pass
         datos = json.loads((carpeta / "prueba.json").read_text(encoding="utf-8")) if (carpeta / "prueba.json").exists() else None
-        nuevos += [{"nombre": n, "paquete": "", "url": "", "promesa": ""} for n in prueba_mod.apps_anunciadas(datos)]
+        prestamos = prueba_mod.prestamos_anunciados(datos)  # 🐑 aunque el nombre no lo diga («Kueski»)
+        nuevos += [{"nombre": n, "paquete": "", "url": "", "promesa": "", "es_prestamo": n in prestamos}
+                   for n in prueba_mod.apps_anunciadas(datos)]
         agregados = self.agregar_deseos(nuevos, titulo)
         if agregados:
             self.avisar_jefe(f"⭐ Mientras probábamos {titulo} salieron anuncios de: {', '.join(agregados)}. "
@@ -1033,22 +1044,35 @@ class Oficina:
         return min(len(ka), len(kb)) >= 5 and difflib.SequenceMatcher(None, ka, kb).ratio() >= 0.88
 
     @staticmethod
-    def _app_prohibida(nombre: str, promesa: str = "", paquete: str = "") -> bool:
+    def _limpio(t: str) -> str:
+        import unicodedata
+        t = unicodedata.normalize("NFKD", t or "").encode("ascii", "ignore").decode().lower()
+        return re.sub(r"[^a-z0-9]+", " ", t).strip()
+
+    @classmethod
+    def _app_prohibida(cls, nombre: str, promesa: str = "", paquete: str = "") -> bool:
         """🚫 Casinos, apuestas, préstamos y trading no entran al canal (dic 2026: se colaron Brazino777, Afun y
         préstamos por la ⭐ lista). La lista se cambia en estilo → ajustes «deseos_prohibidas»."""
-        import unicodedata
-
-        def limpio(t: str) -> str:
-            t = unicodedata.normalize("NFKD", t or "").encode("ascii", "ignore").decode().lower()
-            return re.sub(r"[^a-z0-9]+", " ", t).strip()
-
         try:
             lista = estilo.cargar()["ajustes"].get("deseos_prohibidas") or DESEOS_PROHIBIDAS
         except Exception:  # noqa: BLE001 — si no se puede leer el estilo, la lista de siempre
             lista = DESEOS_PROHIBIDAS
-        texto = " " + limpio(" ".join([nombre or "", promesa or "", paquete or ""])) + " "
+        return cls._trae_palabra(" ".join([nombre or "", promesa or "", paquete or ""]), lista)
+
+    @classmethod
+    def _es_prestamo(cls, nombre: str, promesa: str = "", paquete: str = "") -> bool:
+        """🐑 ¿Es una app de préstamos o créditos? (el «bono de crédito» de un casino no, ni una tarjeta de crédito)"""
+        texto = cls._limpio(" ".join([nombre or "", promesa or "", paquete or ""]))
+        if cls._trae_palabra(texto, DESEOS_NO_PRESTAMO):
+            return False
+        return cls._trae_palabra(re.sub(r"\btarjetas? de credito\b", " ", texto), PRESTAMO_PALABRAS)
+
+    @classmethod
+    def _trae_palabra(cls, texto: str, lista: list[str]) -> bool:
+        """¿El texto trae alguna palabra de la lista? Sin acentos y por inicio de palabra."""
+        texto = f" {cls._limpio(texto)} "
         for palabra in lista:
-            p = limpio(palabra)
+            p = cls._limpio(palabra)
             if not p:
                 continue
             if p == "bet":  # «bet» sola o pegada al final: lasbet, stadiobet, bet365 (pero no «alphabet»)
@@ -1103,13 +1127,17 @@ class Oficina:
 
     def _limpiar_deseos(self) -> int:
         """Junta las repetidas que ya estén en la lista (deja una; si alguna traía su página de Play Store, se queda).
-        También descarta las pendientes que ya son prohibidas o quedaron rotas por el corte viejo de comas."""
-        quitadas = 0
+        También descarta las pendientes que ya son prohibidas o quedaron rotas por el corte viejo de comas; las de
+        préstamos pasan como ideas a Cuida Tu Lana."""
+        quitadas, prestamos = 0, []
         with self.lock:
             for d in self.deseos:
                 if d["estado"] != "pendiente":
                     continue
-                if self._app_prohibida(d["nombre"], d.get("promesa") or "", d.get("paquete") or ""):
+                if self._es_prestamo(d["nombre"], d.get("promesa") or "", d.get("paquete") or ""):
+                    d["estado"] = "a_fraudes"
+                    prestamos.append(d)
+                elif self._app_prohibida(d["nombre"], d.get("promesa") or "", d.get("paquete") or ""):
                     d["estado"], d["motivo"] = "descartada", MOTIVO_PROHIBIDA
                 elif not d.get("paquete") and self._nombre_roto(d["nombre"]):
                     d["estado"], d["motivo"] = "descartada", "nombre roto"
@@ -1129,13 +1157,115 @@ class Oficina:
                         quitadas += 1
             if quitadas:
                 self._tocar()
+        self._ideas_de_prestamos(prestamos)  # ya sin el lock (busca en la red)
         return quitadas
+
+    def _arranque_deseos(self) -> None:
+        self._limpiar_deseos()
+        if not self.demo:
+            self._rescatar_prestamos()
+
+    def _rescatar_prestamos(self) -> None:
+        """🐑 Los préstamos que se descartaron cuando la regla era tirarlos pasan una sola vez como ideas a Cuida Tu
+        Lana: quedan en «a_fraudes», así que en el siguiente arranque ya no se vuelven a buscar."""
+        from agentes import canales
+
+        if not canales.existe(CANAL_PRESTAMOS):
+            return
+        with self.lock:
+            viejos = [d for d in self.deseos if d["estado"] == "descartada" and d.get("motivo") == MOTIVO_PROHIBIDA
+                      and self._es_prestamo(d["nombre"], d.get("promesa") or "", d.get("paquete") or "")]
+        if not viejos:
+            return
+        self._ideas_de_prestamos(viejos)
+        with self.lock:
+            for d in viejos:
+                d["estado"] = "a_fraudes"
+            self._tocar()
+
+    def _mismo_prestamo(self, a: dict, nombre: str, paquete: str) -> bool:
+        """Como _misma_app, pero «ALA – Préstamos de dinero» y «Préstamos de Dinero - ALVOS» no son la misma: si se
+        parecen solo por las palabras genéricas, manda la marca."""
+        if paquete and a.get("paquete") == paquete:
+            return True
+        if not self._misma_app(a, nombre, paquete):
+            return False
+        ma, mb = ("".join(p for p in self._limpio(n).split() if p not in PRESTAMO_GENERICAS)
+                  for n in (a.get("nombre", ""), nombre))
+        return (ma in mb or mb in ma) if ma and mb else ma == mb
+
+    def _ideas_de_prestamos(self, lista: list[dict], visto_en: str = "") -> list[str]:
+        """🐑 Los anuncios de apps de préstamos se guardan como ideas de Cuida Tu Lana (canal «fraudes»). Usa red y
+        Claude: se llama desde un hilo y SIN el lock. No arranca videos: el piloto toma las pendientes con su tope."""
+        if not lista:
+            return []
+        nuevas = []
+        try:
+            from agentes import buscador, canales
+
+            if not canales.existe(CANAL_PRESTAMOS):
+                print("aviso: salieron anuncios de préstamos, pero no hay canal «fraudes» donde guardarlos")
+                return []
+            apps = []
+            for d in lista:
+                partes = self._partir_deseo(d.get("nombre") or "")
+                if len(partes) > 1:  # varias en una entrada vieja: no se sabe de cuál es el paquete
+                    apps += [{**d, "nombre": p, "paquete": ""} for p in partes if self._es_prestamo(p)]
+                else:
+                    apps.append({**d, "nombre": partes[0] if partes else ""})
+            apps.sort(key=lambda d: not d.get("paquete"))  # si viene repetida, gana la que trae su paquete
+            with self.lock:  # primero por nombre, para no gastar plan buscando las que ya están
+                vistas = [{"nombre": p.get("titulo") or "", "paquete": p["id"].split("~")[0]}
+                          for p in self.proyectos.values() if p["estado"] != "descartado"]
+                vistas += [{"nombre": p.get("titulo") or "", "paquete": p["app_id"].split("~")[0]}
+                           for p in self.propuestas if p["estado"] == "pendiente"]
+            for d in apps:
+                paquete = (d.get("paquete") or "").strip()
+                nombre = re.sub(r"\s*\([^)]*\)?", "", d["nombre"]).strip()[:80] or paquete  # sin «(Obtén $5,000)»
+                if not nombre or any(self._mismo_prestamo(x, nombre, paquete) for x in vistas):
+                    continue
+                vistas.append({"nombre": nombre, "paquete": paquete})
+                try:
+                    app = ({"app_id": paquete, "titulo": nombre, "fuera_de_play": paquete.startswith("web:")} if paquete
+                           else buscador.encontrar_app(nombre, set()) or buscador.fuera_de_play(nombre))
+                except Exception as exc:  # noqa: BLE001 — una que falle no detiene a las demás
+                    print(f"aviso: préstamo «{nombre}»: {exc}")
+                    continue
+                if not app:
+                    print(f"aviso: no encontré la app de préstamos «{nombre}»; no se guarda como idea")
+                    continue
+                titulo, app_id = app.get("titulo") or nombre, app["app_id"]
+                if self._trae_palabra(f"{titulo} {app_id}", DESEOS_NO_PRESTAMO):
+                    continue  # 🚫 al buscarla resultó casino/apuestas/trading
+                with self.lock:  # otra vez, ya con su paquete: el anuncio puede no llamarse como en Play Store
+                    pendientes = [p for p in self.propuestas if p["estado"] == "pendiente"]
+                    ya = {p["id"].split("~")[0] for p in self.proyectos.values() if p["estado"] != "descartado"}
+                    if app_id in ya | {p["app_id"].split("~")[0] for p in pendientes}:
+                        continue
+                    self.propuestas.append({
+                        "app_id": app_id, "titulo": titulo, "canal": CANAL_PRESTAMOS,
+                        "angulo": f"¿{titulo} es montadeudas? Lo que cuentan sus usuarios",
+                        "por_que": f"📢 Salió anunciada dentro de {d.get('visto_en') or visto_en or 'otra app'}"
+                                   + (f" prometiendo: {d['promesa'][:200]}" if d.get("promesa") else ""),
+                        "fuera_de_play": bool(app.get("fuera_de_play")), "potencial_vistas": "medio",
+                        "personalizada": True, "id": uuid.uuid4().hex[:8], "estado": "pendiente", "creado": time.time(),
+                        "comentarios": ["Salió como anuncio. No afirmar que es montadeudas o fraude sin evidencia; contar "
+                                        "solo lo que digan las fuentes y reseñas."],
+                        "num": max((p.get("num", 0) for p in pendientes), default=0) + 1})
+                    self._tocar()
+                nuevas.append(titulo)
+            if nuevas:
+                self.avisar_jefe(f"🐑 Salieron anuncios de préstamos: {', '.join(nuevas)}. "
+                                 "Los guardé como ideas para Cuida Tu Lana.")
+        except Exception as exc:  # noqa: BLE001 — nunca tumba el hilo de quien llama
+            print(f"aviso: ideas de préstamos: {exc}")
+        return nuevas
 
     def agregar_deseos(self, lista: list[dict], visto_en: str) -> list[str]:
         from agentes import buscador
 
         hechas = set(buscador.historial())
-        agregados = []
+        agregados, prestamos = [], []
         with self.lock:
             hechos_nombres = [{"nombre": p.get("titulo", ""), "paquete": p["id"].split("~")[0]} for p in self.proyectos.values()]
             separadas = []  # una app por entrada (si venían varias juntas, el paquete no se sabe de cuál es)
@@ -1143,16 +1273,24 @@ class Oficina:
                 # 🚫 se revisa el anuncio completo antes de partirlo: el monto o el «Bono» también cuentan
                 prohibida = self._app_prohibida(d.get("nombre") or "", d.get("promesa") or "", d.get("paquete") or "")
                 partes = self._partir_deseo(d.get("nombre") or "")
-                if len(partes) > 1:
-                    separadas += [{**d, "nombre": p, "paquete": "", "url": "", "_prohibida": prohibida} for p in partes]
+                if len(partes) > 1:  # 🐑 préstamo o no: cada una por su propio nombre
+                    separadas += [{**d, "nombre": p, "paquete": "", "url": "", "_prestamo": self._es_prestamo(p),
+                                   "_prohibida": prohibida or bool(d.get("es_prestamo"))} for p in partes]
                 else:
-                    separadas.append({**d, "nombre": partes[0] if partes else "", "_prohibida": prohibida})
+                    todo = (d.get("nombre") or "", d.get("promesa") or "", d.get("paquete") or "")
+                    prestamo = self._es_prestamo(*todo) or (  # Iván vio que era de préstamos aunque el nombre no lo diga
+                        bool(d.get("es_prestamo")) and not self._trae_palabra(" ".join(todo), DESEOS_NO_PRESTAMO))
+                    separadas.append({**d, "nombre": partes[0] if partes else "", "_prestamo": prestamo,
+                                      "_prohibida": prohibida})
             for d in separadas:
                 nombre, paquete = (d.get("nombre") or "").strip()[:80], (d.get("paquete") or "").strip()[:150]
                 if len(nombre) < 3 and not paquete:
                     continue
                 if not paquete and self._nombre_roto(nombre):
                     continue  # pedazo de monto («000 MXN»), no es app
+                if d["_prestamo"]:  # 🐑 no se descarta: va como idea a Cuida Tu Lana
+                    prestamos.append({**d, "nombre": nombre, "paquete": paquete})
+                    continue
                 if d.get("_prohibida") or self._app_prohibida(nombre, d.get("promesa") or "", paquete):
                     if not any(self._misma_app(x, nombre, paquete) for x in self.deseos):
                         self.deseos.append({"id": uuid.uuid4().hex[:8], "nombre": nombre or paquete, "paquete": paquete,
@@ -1176,6 +1314,7 @@ class Oficina:
                 agregados.append(nombre or paquete)
             if agregados:
                 self._tocar()
+        self._ideas_de_prestamos(prestamos, visto_en)  # ya sin el lock (busca en la red)
         return agregados
 
     def accion_deseo(self, did: str, accion: str) -> dict:
@@ -1203,6 +1342,16 @@ class Oficina:
                 self._tocar()
             self.decir("productora", f"🚫 «{d['nombre']}» de tu lista de deseos no se graba ({motivo}).")
 
+        def a_fraudes(datos: dict) -> None:
+            with self.lock:
+                d["estado"] = "a_fraudes"
+                d.pop("iniciado", None)  # no cuenta para el tope del día
+                self._tocar()
+            self.decir("productora", f"🐑 «{d['nombre']}» es de préstamos: no va en Apps, la reviso para Cuida Tu Lana.")
+            self._ideas_de_prestamos([datos])
+
+        if self._es_prestamo(d["nombre"], d.get("promesa") or "", d.get("paquete") or ""):
+            return a_fraudes(d)
         if self._app_prohibida(d["nombre"], d.get("promesa") or "", d.get("paquete") or ""):
             return descartar(MOTIVO_PROHIBIDA)
         partes = self._partir_deseo(d["nombre"])
@@ -1221,6 +1370,8 @@ class Oficina:
                 self._tocar()
             self.decir("productora", f"No encontré «{d['nombre']}» de tu lista de deseos; la dejo marcada.")
             return
+        if self._es_prestamo(app.get("titulo") or "", "", app.get("app_id") or ""):  # ya se buscó: va con su paquete
+            return a_fraudes({**d, "nombre": app["titulo"], "paquete": app["app_id"]})
         if self._app_prohibida(app.get("titulo") or "", "", app.get("app_id") or ""):
             return descartar(MOTIVO_PROHIBIDA)
         self.iniciar_proyecto({"app_id": app["app_id"], "titulo": app["titulo"],
@@ -1276,9 +1427,14 @@ class Oficina:
                     hoy = self._hoy()
                     hechos_hoy = sum(1 for d in self.deseos if d.get("iniciado") and
                                      dt.datetime.fromtimestamp(d["iniciado"], ZoneInfo(IDEAS_ZONA)).date().isoformat() == hoy)
-                    pendientes_d = []
+                    pendientes_d, prestamos = [], []
                     for d in self.deseos:
                         if d["estado"] != "pendiente":
+                            continue
+                        if self._es_prestamo(d["nombre"], d.get("promesa") or "", d.get("paquete") or ""):
+                            d["estado"] = "a_fraudes"  # 🐑 se pasa a Cuida Tu Lana al soltar el lock
+                            prestamos.append(d)
+                            self._tocar()
                             continue
                         if self._app_prohibida(d["nombre"], d.get("promesa") or "", d.get("paquete") or ""):
                             d["estado"], d["motivo"] = "descartada", MOTIVO_PROHIBIDA  # 🚫 las que ya estaban
@@ -1287,6 +1443,7 @@ class Oficina:
                         pendientes_d.append(d)
                     # primero las que tienen su página de Play Store (se encuentran seguro), en el orden en que salieron
                     siguiente = next((d for d in pendientes_d if d.get("paquete")), None) or next(iter(pendientes_d), None)
+                self._ideas_de_prestamos(prestamos)
                 if not siguiente or hechos_hoy >= tope or not prueba_mod.celular_disponible():
                     continue
                 self.decir("productora", f"🔁 Cadena: le toca a «{siguiente['nombre']}» (salió anunciada en "

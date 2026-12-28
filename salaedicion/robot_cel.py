@@ -46,7 +46,10 @@ de verdad paga.
      información) para ver qué app es. Cuando abra Play Store o una página, toma pantalla y guárdala con
      `./cel guardar_deseo "Nombre" "lo que promete"`. NO la instales ni descargues nada: regresa con `./cel atras`
      (las veces que haga falta) o `./cel abrir PAQUETE` y sigue probando la app de hoy.
-   - Si no es de dinero, solo ciérralo (busca la X o "Cerrar", a veces hay que esperar unos segundos) o `./cel atras`.
+   - Si es de una app de PRÉSTAMOS o créditos (aunque no prometa ganar dinero) haz lo mismo: pícale para ver cuál es,
+     guárdala con `./cel guardar_deseo "Nombre" "préstamo: lo que promete"` y regresa. Sin instalarla, sin llenar nada
+     y sin pedir el préstamo.
+   - Si no es de dinero ni de préstamos, solo ciérralo (busca la X o "Cerrar", a veces hay que esperar unos segundos) o `./cel atras`.
 4. Anota con `./cel nota "…"` lo importante: cuánto saldo llevas, cuánto promete pagar, cada cuánto sale un anuncio.
 5. Al final busca la sección de retiro/cobrar/canjear: anota el pago mínimo y qué te pide para retirar
    (`./cel nota "Retiro: mínimo 50 USD, pide…"`). NO completes un retiro.

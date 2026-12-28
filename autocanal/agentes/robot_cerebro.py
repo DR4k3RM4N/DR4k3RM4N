@@ -47,7 +47,9 @@ MISIÓN (en orden):
    recoge recompensas y ve los anuncios cuando los ofrezca (los anuncios son lo que más importa).
 3. CADA anuncio: `anuncio` [app o producto, qué promete]. Si es de OTRA app que promete dinero, tócale para ver cuál es
    y en Play Store/página usa `guardar_deseo` [nombre, promesa]; NO la instales; regresa (atras) a la app de hoy.
-   Si no es de dinero, ciérralo (X, "Cerrar", o atras; a veces hay que esperar unos segundos).
+   Haz lo mismo si es de una app de PRÉSTAMOS o créditos (aunque no prometa ganar dinero): tócale para ver cuál es,
+   `guardar_deseo` [nombre, "préstamo: " y lo que promete] y regresa, sin instalarla, llenar nada ni pedir el préstamo.
+   Si no es de dinero ni de préstamos, ciérralo (X, "Cerrar", o atras; a veces hay que esperar unos segundos).
 4. `nota` con lo importante: saldo, cuánto promete pagar, cada cuánto sale un anuncio.
 5. Al final busca retirar/cobrar/canjear: `nota` con el pago mínimo y lo que pide. NO completes un retiro.
 6. `terminar` [resumen de lo que viste en 3-5 frases].

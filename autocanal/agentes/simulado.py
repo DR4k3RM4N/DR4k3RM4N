@@ -159,8 +159,10 @@ def json_estructurado(system, contenido, schema, tarea="guion", effort=None, que
         return {"resumen": "Se ve la app pagando centavos por ver videos y muchos anuncios (demo).",
                 "como_funciona": "Ver videos y anuncios para juntar monedas.", "promesa": "Hasta $500 al día",
                 "pago_minimo": "50 USD", "intento_de_retiro": "Pide ver 30 anuncios más antes de retirar.",
-                "anuncios": [{"grabacion": 1, "segundo": 3, "app_anunciada": "Cash Cat Rewards", "parece_de_dinero": True},
-                             {"grabacion": 1, "segundo": 7, "app_anunciada": "Juego de granja", "parece_de_dinero": False}],
+                "anuncios": [{"grabacion": 1, "segundo": 3, "app_anunciada": "Cash Cat Rewards", "parece_de_dinero": True,
+                              "es_prestamo": False},
+                             {"grabacion": 1, "segundo": 7, "app_anunciada": "Juego de granja", "parece_de_dinero": False,
+                              "es_prestamo": False}],
                 "momentos": [{"grabacion": 1, "segundo": 1, "que_se_ve": "Saldo de $0.50"},
                              {"grabacion": 1, "segundo": 5, "que_se_ve": "Anuncio que tapa la pantalla"}],
                 "senales": ["Pide más anuncios para dejarte retirar"]}

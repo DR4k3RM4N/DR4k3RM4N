@@ -64,8 +64,9 @@ SCHEMA = {
                 "segundo": {"type": "number"},
                 "app_anunciada": {"type": "string", "description": "Nombre de la app o producto del anuncio, tal como se lee; vacío si no se lee"},
                 "parece_de_dinero": {"type": "boolean", "description": "¿El anuncio promete ganar dinero?"},
+                "es_prestamo": {"type": "boolean", "description": "¿Anuncia una app de préstamos o créditos?"},
             },
-            "required": ["grabacion", "segundo", "app_anunciada", "parece_de_dinero"],
+            "required": ["grabacion", "segundo", "app_anunciada", "parece_de_dinero", "es_prestamo"],
             "additionalProperties": False,
         }},
         "momentos": {"type": "array", "description": "Los mejores momentos para mostrar en el video (máx. 12)", "items": {
@@ -143,12 +144,17 @@ def analizar(app_id: str, carpeta: Path, nombre: str = "") -> dict | None:
 
 
 def apps_anunciadas(prueba: dict | None) -> list[str]:
-    """Las apps de dinero que salieron en anuncios (para que Paola las proponga)."""
+    """Las apps de dinero o de préstamos que salieron en anuncios (para que Paola las proponga)."""
     if not prueba:
         return []
     nombres = [a["app_anunciada"].strip() for a in prueba.get("anuncios", [])
-               if a.get("parece_de_dinero") and len(a.get("app_anunciada", "").strip()) >= 3]
+               if (a.get("parece_de_dinero") or a.get("es_prestamo")) and len(a.get("app_anunciada", "").strip()) >= 3]
     return list(dict.fromkeys(nombres))[:5]
+
+
+def prestamos_anunciados(prueba: dict | None) -> set[str]:
+    """De las anunciadas, las de préstamos o créditos: van a Cuida Tu Lana, no a la ⭐ lista de deseos."""
+    return {a.get("app_anunciada", "").strip() for a in (prueba or {}).get("anuncios", []) if a.get("es_prestamo")}
 
 
 # ---------- el robot: tu Android viejo en tu compu ----------
