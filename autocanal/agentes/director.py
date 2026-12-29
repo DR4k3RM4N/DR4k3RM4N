@@ -23,6 +23,9 @@ CATEGORIAS = {
     "personal": "🎞️ Tus videos personales", "tiktok": "🛒 TikTok Shop", "tampico": "🌮 Tampiqueando",
 }
 ORDEN_BASE = ["fraudes", "expedientes", "apps", "personal", "tiktok", "tampico"]
+# 🖥️ dónde se edita cada categoría de YouTube: «servidor», «compu» (las de Miguel) o sin regla (cualquiera).
+# La sala de edición tiene este mismo valor inicial (salaedicion/sala.py).
+MAQUINAS_BASE = {"fraudes": "servidor", "apps": "compu"}
 _candado = threading.Lock()
 
 
@@ -46,6 +49,8 @@ def estado() -> dict:
     e.setdefault("fallas", [])       # 🛠️ errores del programa diagnosticados, para pasárselos a Claude Code
     e.setdefault("con_quien", "director")  # 📱 tus mensajes de WhatsApp/Telegram van al director (o a «paola»)
     e.setdefault("ordenes", [])      # bitácora de lo que ordenó y ejecutó
+    if not isinstance(e.get("maquinas"), dict):  # 🖥️ (una regla quitada = el dict guardado sin esa categoría)
+        e["maquinas"] = dict(MAQUINAS_BASE)
     if existia and "pausa" not in e:  # ⏸️ migración (una vez): el 2026-11-29 Miguel pidió parar todo y pausó Apps
         e["pausa"], e["pausadas"] = True, ["apps"]
         _guardar(e)
@@ -77,6 +82,12 @@ def ajustar(d: dict) -> dict:
         e["pausa"] = bool(d["pausa"])
     if isinstance(d.get("pausadas"), list):
         e["pausadas"] = [c for c in CATEGORIAS if c in d["pausadas"]]
+    if isinstance(d.get("maquinas"), dict):  # 🖥️ se mezcla con lo guardado; otro valor = quitar la regla
+        for c, m in d["maquinas"].items():
+            if m in ("servidor", "compu") and c in CATEGORIAS:
+                e["maquinas"][c] = m
+            else:
+                e["maquinas"].pop(c, None)
     if d.get("con_quien") in ("director", "paola"):
         e["con_quien"] = d["con_quien"]
     if d.get("quitar_falla") is not None:
@@ -109,6 +120,12 @@ def permitido(categoria: str) -> bool:
     return not enfoque or enfoque == categoria
 
 
+def maquina(categoria: str) -> str | None:
+    """🖥️ Dónde se editan los videos de esa categoría: «servidor», «compu» o None (cualquiera)."""
+    m = estado()["maquinas"].get(categoria)
+    return m if m in ("servidor", "compu") else None
+
+
 def rango(categoria: str) -> int:
     e = estado()
     return e["orden"].index(categoria) if categoria in e["orden"] else len(e["orden"])
@@ -127,7 +144,7 @@ def pendientes(oficina) -> dict:
         if x["estado"] in ("produccion", "publicando"):
             p[c]["produccion"] += 1
             if x["estado"] == "produccion" and x.get("espera_compu"):  # ⏸ no edita el automático: espera tu compu
-                p[c]["detalle"].append(f"{x['titulo']} (⏸ esperando tu compu con Claude para editar)")
+                p[c]["detalle"].append(f"{x['titulo']} (⏸ esperando tu compu para editar)")
         elif x["estado"] == "revision" and x.get("cupo"):  # ⏳ ya aprobado: solo espera el límite diario de YouTube
             p[c]["en_fila_youtube"] += 1
             p[c]["detalle"].append(f"{x['titulo']} (aprobado, en fila de YouTube)")
@@ -186,6 +203,8 @@ ORDENES = {
              "p. ej. «aprueba la idea 2», «publica el video 3», «reintenta los videos con error», «reedita el video 5»)",
     "enfocar": "🎯 Enfocar todo en una categoría (canal: fraudes, expedientes, apps, personal, tiktok, tampico; vacío = quitar enfoque)",
     "prioridades": "🔢 Cambiar el orden de prioridades (texto: las categorías separadas por coma, de la más a la menos importante)",
+    "maquinas": "🖥️ Elegir dónde se editan los videos de una categoría (canal: fraudes o apps; texto: servidor, compu o "
+                "cualquiera) (solo si Miguel lo pide)",
     "rehacer_video_quienmato": "🎬 Volver a editar el video del caso actual de ¿Quién MATÓ a…?",
     "reeditar_quienmato": "🔁 Rehacer con el estilo nuevo los videos de ¿Quién MATÓ a…? que todavía no se publican "
                           "(misma fecha, se borra el viejo; no gasta plan). Solo si Miguel lo pide",
@@ -324,6 +343,15 @@ def ejecutar(oficina, orden: str, motivo: str = "", canal: str = "", texto: str 
                 return "no entendí las prioridades"
             e2 = ajustar({"orden": nuevo})
             hecho = "prioridades: " + " → ".join(CATEGORIAS[c] for c in e2["orden"])
+        elif orden == "maquinas":
+            donde = texto.strip().lower()
+            if canal not in ("fraudes", "apps"):
+                return f"solo puedo elegir máquina para fraudes o apps (no «{canal}»)"
+            if donde not in ("servidor", "compu", "cualquiera"):
+                return "no entendí dónde editar: servidor, compu o cualquiera"
+            ajustar({"maquinas": {canal: donde}})
+            lugar = {"servidor": "en el servidor", "compu": "solo en tus compus", "cualquiera": "donde haya lugar"}[donde]
+            hecho = f"los videos de {CATEGORIAS[canal]} se editan {lugar}"
         elif orden == "rehacer_video_quienmato":
             quienmato.accion({"accion": "rehacer_video"})
             hecho = "mandé a volver a editar el video del caso actual"

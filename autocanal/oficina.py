@@ -804,7 +804,7 @@ class Oficina:
                 if int(time.time() / 60) % 10 == 0:  # ⏳ videos esperando cupo de YouTube
                     self._reintentar_cupo()
                     self._reintentar_busqueda()  # 🔎 los que tronaron porque no servía la búsqueda en internet
-                self._reanudar_espera_compu()  # ⏸ videos de Cuida Tu Lana esperando tu compu con Claude
+                self._reanudar_espera_compu()  # ⏸ videos esperando tu compu para editarse
             except Exception as exc:  # noqa: BLE001 — la agenda nunca debe morir
                 print(f"aviso: agenda: {exc}")
 
@@ -1952,7 +1952,7 @@ class Oficina:
                 self.tarea(t, estado="esperando", espera=str(exc))
                 self._marcar(app_id, etapa, "esperando")
                 self.poner(agente, estado="libre", proyecto=None)
-                self.decir(agente, f"{t['titulo']}: espero a que prendas tu compu con Claude para editarlo", al_log=False)
+                self.decir(agente, f"{t['titulo']}: {exc}", al_log=False)
                 return
             except Exception as exc:  # noqa: BLE001
                 fallo.setdefault("exc", exc)
@@ -2048,30 +2048,44 @@ class Oficina:
         self.accion_proyecto(p["id"], "reintentar")
 
     def _reanudar_espera_compu(self) -> None:
-        """⏸ Cada minuto: los videos de Cuida Tu Lana que esperan tu compu con Claude siguen desde la edición en
-        cuanto hay lugar en ella (uno por lugar libre; lo demás ya hecho no se repite)."""
+        """⏸ Cada minuto: los videos que esperan tu compu siguen desde la edición en cuanto hay lugar en ella (uno por
+        lugar libre; lo demás ya hecho no se repite). Dónde se edita cada categoría lo dice director.maquina."""
         ahora = time.time()
         with self.lock:
             esperan = sorted((p for p in self.proyectos.values() if p["estado"] == "produccion"
                               and (p.get("espera_compu") or {}).get("listo")), key=lambda p: p["espera_compu"].get("desde", 0))
             # los que acabo de retomar aún no ocupan su lugar en la sala (se están preparando)
-            recien = sum(1 for p in self.proyectos.values() if p["estado"] == "produccion"
-                         and ahora - p.get("compu_retomado", 0) < 600)
+            recien = [p for p in self.proyectos.values() if p["estado"] == "produccion"
+                      and ahora - p.get("compu_retomado", 0) < 600]
         if not esperan:
             return
-        from agentes import edicion_remota
-        if estilo.cargar()["ajustes"].get("cerebro_edicion", "hibrido") == "auto":
-            n = len(esperan)  # elegiste el editor automático: ya no esperan a Claude
-        else:
-            compus, libres = edicion_remota.lugares("edu_ia")
-            n = libres - recien if compus else 0
-        for p in esperan[:max(0, n)]:
+        from agentes import director, edicion_remota
+        auto = estilo.cargar()["ajustes"].get("cerebro_edicion", "hibrido") == "auto"
+        enfoque = director.estado()["enfoque"]
+        usados = sum(1 for p in recien if director.maquina(director.categoria_canal(p.get("canal"))) != "servidor")
+        libres: dict = {}  # regla → lugares libres en tus compus (se pregunta una vez por vuelta)
+        for p in esperan:
+            categoria = director.categoria_canal(p.get("canal"))
+            regla = director.maquina(categoria)
+            if regla == "compu" and enfoque and enfoque != categoria:
+                continue  # 🎯 con enfoque en otra categoría, la sala no se lo daría a ninguna compu
+            if regla == "compu" or (not regla and not auto):  # (sin regla y con editor automático ya no espera a Claude)
+                if regla not in libres:
+                    tipo = edicion_remota.tipo_en_compu() if regla else "edu_ia"
+                    compus, n = edicion_remota.lugares(tipo, regla or "") if tipo else (0, 0)
+                    libres[regla] = n if compus else 0
+                if libres[regla] <= usados:
+                    continue
+            if regla != "servidor":
+                usados += 1
             with self.lock:
                 p["compu_retomado"] = time.time()
                 p["espera_compu"]["listo"] = False  # que el siguiente minuto no lo retome dos veces
                 hechas = {e for e, est in (p.get("etapas") or {}).items() if est == "hecha"}
                 self._tocar()
-            self.decir("editor", f"Ya hay lugar en tu compu con Claude: sigo con la edición de {p['titulo']}")
+            donde = ("Va en el servidor" if regla == "servidor" else "Ya hay lugar en tu compu" if regla
+                     else "Ya hay lugar en tu compu con Claude")
+            self.decir("editor", f"{donde}: sigo con la edición de {p['titulo']}")
             threading.Thread(target=self._producir, args=(p["id"], p.get("notas", ""), None, hechas), daemon=True).start()
 
     def _fallo_proyecto(self, app_id: str, quien: str, exc: Exception) -> None:

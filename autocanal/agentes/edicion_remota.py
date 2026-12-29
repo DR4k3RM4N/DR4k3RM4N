@@ -37,18 +37,23 @@ def cerebro_ahora() -> str:
 
 
 class EsperandoCompuClaude(Exception):
-    """⏸ Cuida Tu Lana con plan de Claude: no hay compu con Claude prendida; el video espera (no es falla)."""
+    """⏸ El video espera a una compu de Miguel (no es falla): su categoría se edita solo en sus compus, o es de Cuida
+    Tu Lana sin regla de máquina, con plan de Claude y sin compu con Claude prendida."""
 
 
 ESPERA_COMPU_CLAUDE = "⏸ Esperando tu compu con Claude para editar"
+ESPERA_COMPU = "⏸ Esperando tu compu para editar"
 
 
-def compus_libres(tipo: str = "edu") -> int:
-    import requests
-    try:
-        return int(requests.get(f"{SALA_URL}/interno/disponible", params={"tipo": tipo}, timeout=3).json().get("compus") or 0)
-    except (requests.RequestException, ValueError):
-        return 0
+def compus_libres(tipo: str = "edu", maquina: str = "") -> int:
+    """Compus prendidas que saben hacer ese tipo (maquina: «servidor», «compu» o vacío = todas)."""
+    return lugares(tipo, maquina)[0]
+
+
+def tipo_en_compu() -> str | None:
+    """La mejor edición que pueden hacer ahorita las compus de Miguel (sin contar el servidor); None = ninguna prendida."""
+    tipos = (["edu_ia"] if cerebro_ahora() == "hibrido" else []) + ["edu_estilo", "edu"]
+    return next((t for t in tipos if compus_libres(t, "compu")), None)
 
 
 SOLO_GRABACION_EDICION = """FORMATO 100% GRABACIÓN DEL CEL (lo más importante de este video):
@@ -63,11 +68,11 @@ SOLO_GRABACION_EDICION = """FORMATO 100% GRABACIÓN DEL CEL (lo más importante 
 - La escena 1 (gancho) puede abrir con `texto` golpe corto encima de la grabación."""
 
 
-def lugares(tipo: str) -> tuple[int, int]:
+def lugares(tipo: str, maquina: str = "") -> tuple[int, int]:
     """(compus prendidas que saben hacer ese tipo, lugares libres que tienen ahorita)."""
     import requests
     try:
-        j = requests.get(f"{SALA_URL}/interno/disponible", params={"tipo": tipo}, timeout=3).json()
+        j = requests.get(f"{SALA_URL}/interno/disponible", params={"tipo": tipo, "maquina": maquina}, timeout=3).json()
         compus = int(j.get("compus") or 0)
         return compus, int(j.get("libres", compus) or 0)
     except (requests.RequestException, ValueError):
@@ -163,48 +168,71 @@ def _preparar(escenas: list[dict], ctx: dict, carpeta: Path, clips: list[str]) -
 
 
 def editar_en_sala(escenas: list[dict], ctx: dict, carpeta: Path, clips: list[str], avance=None) -> Path | None:
-    """Manda la edición a una compu de la sala. Regresa el video o None (y el servidor la hace)."""
+    """Manda la edición a una compu de la sala. Regresa el video o None (y el servidor la hace).
+    Con la regla «compu» del director nunca regresa None: espera (EsperandoCompuClaude) o falla con el motivo."""
     import requests
 
-    from . import editor, efectos
+    from . import canales, director, editor, efectos
 
-    from . import estilo as estilo_mod
+    categoria = director.categoria_canal(canales.actual())
+    # 🖥️ dónde pidió Miguel que se edite esta categoría (en la demo no hay sala: se edita aquí como siempre)
+    regla = None if os.environ.get("AUTOCANAL_DEMO") else director.maquina(categoria)
     # 🎬 si tu compu puede (Claude Code + Remotion) y está prendido en Estilo, la edición la dirige Claude
     cerebro = cerebro_ahora()
     # 🧠 híbrido: Claude dirige (puliendo la base del director) mientras haya plan; sin plan, el director automático.
     # Cuida Tu Lana también: Claude pule la base de su estilo (cel + recortes). Una máquina que no para.
-    hay_ia = cerebro == "hibrido" and compus_libres("edu_ia")
-    if (cerebro == "hibrido" and not hay_ia and __import__("agentes.director", fromlist=["x"]).categoria_canal(
-            __import__("agentes.canales", fromlist=["x"]).actual()) == "fraudes"):
+    hay_ia = not regla and cerebro == "hibrido" and compus_libres("edu_ia")
+    if not regla and cerebro == "hibrido" and not hay_ia and categoria == "fraudes":
         # ⏸ Cuida Tu Lana: con plan, lo edita Claude en tu compu; el automático solo entra si se acabó el plan
         raise EsperandoCompuClaude(ESPERA_COMPU_CLAUDE)
-    if hay_ia:
+    if regla == "servidor":
+        # sin Node/Remotion en el servidor, lo edita la oficina misma (uno a la vez). No se manda «edu» a la compu
+        # interna: ahí corre sin cola y el servidor tiene poca RAM.
+        if not compus_libres("edu_estilo", "servidor"):
+            return None
+        tipo = "edu_estilo"
+    elif regla == "compu":
+        tipo = tipo_en_compu()
+        if not tipo:
+            raise EsperandoCompuClaude(ESPERA_COMPU)
+    elif hay_ia:
         tipo = "edu_ia"
     elif compus_libres("edu_estilo"):
         tipo = "edu_estilo"
     else:
         tipo = "edu"
-    if tipo == "edu" and not compus_libres():
+    if not regla and tipo == "edu" and not compus_libres():
         return None
     efectos.planear(escenas, carpeta)  # el plan de efectos se hace aquí (la compu no tiene tus claves)
     entradas, manifiesto = _preparar(escenas, ctx, carpeta, clips)
+    if regla == "servidor":
+        manifiesto["cerebro"] = "auto"
     salida = carpeta / "remota" / "salida"
     shutil.rmtree(salida, ignore_errors=True)
     salida.mkdir(parents=True)
     try:
         r = requests.post(f"{SALA_URL}/interno/trabajo", timeout=15, json={
-            "tipo": tipo, "origen": "youtube", "categoria": __import__("agentes.director", fromlist=["x"]).categoria_canal(
-                __import__("agentes.canales", fromlist=["x"]).actual()),
+            "tipo": tipo, "origen": "youtube", "categoria": categoria,
             "etiqueta": f"{'🎬 Claude' if tipo == 'edu_ia' else '🐑 Estilo' if tipo == 'edu_estilo' else 'Edu'}: {manifiesto['ctx']['ficha']['title']}"[:80],
             "parametros": {"manifiesto": manifiesto}, "entradas": entradas, "salida": str(salida)}).json()
         tid = r.get("id")
-    except (requests.RequestException, ValueError):
-        return None
+    except (requests.RequestException, ValueError) as exc:
+        if regla != "compu":
+            return None
+        shutil.rmtree(carpeta / "remota", ignore_errors=True)
+        if isinstance(exc, requests.ConnectionError):  # la sala se está reiniciando: se retoma en cuanto conteste
+            raise EsperandoCompuClaude(ESPERA_COMPU) from exc
+        raise RuntimeError(f"La sala de edición no aceptó el video: {str(exc)[:200]}") from exc
     if not tid:
         print(f"  · la sala no aceptó la edición: {r.get('error')}", flush=True)
+        if regla == "compu":
+            shutil.rmtree(carpeta / "remota", ignore_errors=True)
+            raise RuntimeError(f"La sala de edición no aceptó el video: {r.get('error')}")
         return None
     print("  · la edición va a una compu de la sala" + (" (la dirige Claude)" if tipo == "edu_ia" else ""), flush=True)
     inicio, en_cola_desde, fila_desde = time.time(), time.time(), None
+    libre_desde = None  # desde cuándo hay lugar libre y nadie lo toma (regla «compu»)
+    esperar, motivo = False, "tardó más de 3 horas"  # regla «compu»: ¿espera a otra compu o es error de verdad?
     while time.time() - inicio < 3 * 3600:
         time.sleep(3)
         try:
@@ -226,30 +254,44 @@ def editar_en_sala(escenas: list[dict], ctx: dict, carpeta: Path, clips: list[st
                 shutil.rmtree(carpeta / "remota", ignore_errors=True)
                 print(f"  · {e.get('compu') or 'la compu'} lo editó en {round((time.time() - inicio) / 60)} min", flush=True)
                 return final
+            motivo = "entregó el video vacío"
             break
         if estado in ("error", "cancelado"):
-            print(f"  · la compu no pudo editarlo ({e.get('error')}); lo edito aquí", flush=True)
+            motivo = str(e.get("error") or estado)
+            esperar = estado == "cancelado" or motivo.startswith("La compu se apagó")  # (texto de Sala.ver)
+            print(f"  · la compu no pudo editarlo ({motivo})" + ("" if regla == "compu" else "; lo edito aquí"), flush=True)
             break
         if estado == "en_cola":
             # 🖥️ el video espera su turno en tus compus (son más rápidas), pero sin quedarse atorado:
             # - si no hay NINGUNA compu prendida para esto en 3 min → lo edita el servidor;
             # - si hay lugar libre y en 8 min nadie lo toma (compu trabada o versión vieja) → el servidor;
             # - si están ocupadas, espera hasta 25 min en fila → luego el servidor.
+            # Con la regla «compu» nunca va al servidor: sigue en fila, o queda en espera y la agenda lo retoma.
             fila_desde = fila_desde or time.time()
             en_fila = time.time() - fila_desde
-            compus, libres = lugares(tipo)
+            compus, libres = lugares(tipo, regla or "")
+            libre_desde = (libre_desde or time.time()) if libres else None
             if not compus:
                 if time.time() - en_cola_desde > 180:
+                    esperar = True
                     break
+            elif regla == "compu":
+                en_cola_desde = time.time()
+                if libre_desde and time.time() - libre_desde > 480:
+                    print("  · ninguna compu lo tomó a tiempo; queda en espera", flush=True)
+                    esperar = True
+                    break
+                if avance:
+                    avance(f"🖥️ En fila para tu compu ({round(en_fila / 60)} min)", 0.02)
             else:
                 en_cola_desde = time.time()
                 if (libres and en_fila > 480) or en_fila > 1500:
                     print("  · ninguna compu lo tomó a tiempo; lo edito aquí", flush=True)
                     break
                 if avance:
-                    avance(f"🖥️ En fila para tu compu ({round(en_fila / 60)} min; si tarda más de 25, lo hago aquí)", 0.02)
+                    avance(f"🖥️ En fila para {'el servidor' if regla else 'tu compu'} ({round(en_fila / 60)} min; si tarda más de 25, lo hago aquí)", 0.02)
             continue
-        en_cola_desde, fila_desde = time.time(), None
+        en_cola_desde, fila_desde, libre_desde = time.time(), None, None
         if avance:
             avance(f"🖥️ {e.get('compu') or 'Compu'}: {e.get('paso') or 'editando'}", float(e.get("avance") or 0))
     try:
@@ -257,6 +299,10 @@ def editar_en_sala(escenas: list[dict], ctx: dict, carpeta: Path, clips: list[st
     except requests.RequestException:
         pass
     shutil.rmtree(carpeta / "remota", ignore_errors=True)
+    if regla == "compu":
+        if esperar:
+            raise EsperandoCompuClaude(ESPERA_COMPU)
+        raise RuntimeError(f"Tu compu no pudo editar el video: {motivo}")
     return None
 
 

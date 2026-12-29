@@ -173,6 +173,10 @@ Claude real: se ve muy parecido a sus referencias. Gemini queda como opción (`M
   servidor edita como siempre. `turnos["editor"]` es un semáforo de 5. Las tarjetas de Proyectos muestran
   "Edu: 🖥️ <compu>: paso · %" o "☁️ Servidor: …"; la pestaña Sala muestra "🎬 Video de YouTube".
 - Probado aquí: paquete → runner → video.mp4 (sin la sala real ni Windows).
+- **Dónde se edita cada categoría (28 dic)**: `director.json["maquinas"]` (inicial: fraudes = «servidor», apps = «compu»;
+  sin llave = cualquiera; orden «maquinas» del director). Lo respetan `editar_en_sala`, `Sala.latido` y
+  `_reanudar_espera_compu`. Con «compu» nunca cae al servidor: espera (`EsperandoCompuClaude`) o queda como error visible.
+  Con «servidor» ya no espera a Claude (lo de «Espera a tu compu» de Cuida Tu Lana solo aplica sin regla).
 
 ## 3h. Paola investigadora (nov 2026)
 - Pedido tipo "investigar" (o "tema") → `agentes/investigadora.py`: Claude (plan) arma su plan (6–8 búsquedas de

@@ -50,7 +50,8 @@ EXT_RESULTADO = {".mp4", ".jpg", ".json", ".srt", ".txt", ".mp3"}  # video, mini
 TIENDA_URL = "http://127.0.0.1:8766"  # oficina de TikTok (para saber a qué productos hacerles carpeta en tus compus)
 MAX_RESULTADO = 2 * 1024 ** 3
 DIRECTOR = REPO / "autocanal" / "director.json"  # 🎯 prioridades y enfoque que elige el jefe en /director
-_DIR = {"t": 0.0, "orden": ["fraudes", "expedientes", "apps", "personal", "tiktok", "tampico"], "enfoque": None}
+_DIR = {"t": 0.0, "orden": ["fraudes", "expedientes", "apps", "personal", "tiktok", "tampico"], "enfoque": None,
+        "maquinas": {"fraudes": "servidor", "apps": "compu"}}  # 🖥️ dónde se edita cada categoría (= MAQUINAS_BASE del director)
 
 
 def director() -> dict:
@@ -60,6 +61,8 @@ def director() -> dict:
             d = json.loads(DIRECTOR.read_text(encoding="utf-8"))
             _DIR["orden"] = d.get("orden") or _DIR["orden"]
             _DIR["enfoque"] = d.get("enfoque")
+            if isinstance(d.get("maquinas"), dict):
+                _DIR["maquinas"] = d["maquinas"]
         except (OSError, ValueError):
             pass
     return _DIR
@@ -308,12 +311,17 @@ class Sala(Aprendizaje, Proyectos):
         return next((c for c in self.compus.values() if hmac.compare_digest(c["token"], h)), None)
 
     # ---------- trabajos ----------
-    def libres(self, tipo: str) -> int:
+    @staticmethod
+    def _es_de(c: dict, maquina: str) -> bool:
+        """¿Esa compu cuenta para «servidor» (la interna) o «compu» (las de Miguel)? Vacío = todas."""
+        return not maquina or bool(c.get("interno")) == (maquina == "servidor")
+
+    def libres(self, tipo: str, maquina: str = "") -> int:
         """Lugares libres ahorita en las compus prendidas que saben hacer ese tipo."""
         with self.lock:
             total = 0
             for c in self.compus.values():
-                if not self.viva(c) or tipo not in (c.get("tipos") or ["cris"]):
+                if not self.viva(c) or tipo not in (c.get("tipos") or ["cris"]) or not self._es_de(c, maquina):
                     continue
                 if c.get("capacidad"):
                     vivos = [x for x in (c.get("activos") or [])
@@ -324,9 +332,10 @@ class Sala(Aprendizaje, Proyectos):
                     total += 0 if t and t["estado"] in ("asignado", "trabajando") else 1
             return total
 
-    def disponibles(self, tipo: str) -> int:
+    def disponibles(self, tipo: str, maquina: str = "") -> int:
         with self.lock:
-            return sum(1 for c in self.compus.values() if self.viva(c) and tipo in (c.get("tipos") or ["cris"]))
+            return sum(1 for c in self.compus.values() if self.viva(c) and tipo in (c.get("tipos") or ["cris"])
+                       and self._es_de(c, maquina))
 
     def crear(self, d: dict) -> dict:
         entradas = []
@@ -444,7 +453,11 @@ class Sala(Aprendizaje, Proyectos):
                     return False
                 if enfoque and t["tipo"] not in ("probar_app", "voz_clon") and categoria(t) != enfoque:
                     return False  # 🎯 enfoque: solo la categoría elegida usa las máquinas (lo demás espera)
-                if c.get("interno") and not t.get("fija") and time.time() - t["creado"] < ESPERA_SERVIDOR and any(
+                regla = (director()["maquinas"].get(categoria(t))
+                         if t["tipo"] in ("edu", "edu_ia", "edu_estilo") and not t.get("fija") else None)
+                if regla in ("servidor", "compu") and not self._es_de(c, regla):
+                    return False  # 🖥️ Miguel eligió dónde se edita esta categoría
+                if c.get("interno") and regla != "servidor" and not t.get("fija") and time.time() - t["creado"] < ESPERA_SERVIDOR and any(
                         self.viva(o) and not o.get("interno") and t["tipo"] in (o.get("tipos") or []) for o in self.compus.values()):
                     return False  # primero tus compus; si en 30 s ninguna lo toma, lo hace el servidor
                 return (t["estado"] == "en_cola" and t["tipo"] in c["tipos"] and t.get("fija") in (None, c["id"])
@@ -782,8 +795,9 @@ def crear_servidor(sala: Sala, puerto: int) -> ThreadingHTTPServer:
                 self.end_headers()
                 return self.wfile.write(jpg)
             if ruta == "/interno/disponible":
-                tipo = parse_qs(url.query).get("tipo", ["cris"])[0]
-                return self._json({"compus": sala.disponibles(tipo), "libres": sala.libres(tipo)})
+                q = parse_qs(url.query)
+                tipo, maquina = q.get("tipo", ["cris"])[0], q.get("maquina", [""])[0]  # maquina: servidor, compu o nada
+                return self._json({"compus": sala.disponibles(tipo, maquina), "libres": sala.libres(tipo, maquina)})
             if ruta.startswith("/interno/trabajo/"):
                 return self._json(sala.ver(ruta.rsplit("/", 1)[-1]))
             if ruta == "/interno/trabajos":  # ?tipo=voz_clon&origen=expedientes&estado=en_cola,asignado,trabajando
