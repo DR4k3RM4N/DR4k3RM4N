@@ -826,7 +826,7 @@ class Oficina:
         orden = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {"hasta": time.time(), "hechos": []}
         if orden.get("listo"):
             return
-        fraudes = {c["id"] for c in canales.lista() if c.get("nicho") == "fraudes"}
+        fraudes = {c["id"] for c in canales.lista() if c.get("nicho") == "fraudes" or c["id"] == "fraudes" or "lana" in str(c.get("nombre", "")).lower()}
         with self.lock:
             suyos = [p for p in self.proyectos.values()
                      if p["estado"] == "publicado" and (p.get("publicado") or {}).get("youtube")
@@ -855,7 +855,7 @@ class Oficina:
             pub = p["publicado"]
             try:
                 if not self.demo:
-                    youtube.poner_miniatura(pub["youtube"], carpeta / "miniatura.jpg", canal=pub.get("canal") or p.get("canal"))
+                    youtube.poner_miniatura(pub["youtube"], carpeta / "miniatura.jpg", canal=pub.get("canal") or p.get("canal") or canal_mod._canal_de(p["id"]))
             except Exception as exc:  # noqa: BLE001 — se reintenta en la siguiente vuelta
                 print(f"aviso: miniatura nueva de {p.get('titulo')}: {exc}")
                 if "uploadRateLimitExceeded" in str(exc) or "rate" in str(exc).lower():

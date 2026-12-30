@@ -246,7 +246,7 @@ class Produccion:
         caps = self.imagenes.get("capturas") or []
         textos = [t for t in (self.guion.get("textos_miniatura") or []) if t.strip()] or [self.guion["texto_miniatura"]]
         opciones = []
-        if canales.get(canal).get("nicho") == "fraudes":
+        if canales.get(canal).get("nicho") == "fraudes" or canal == "fraudes":
             # 🐑 fraudes: diseño propio del canal (logo + nombre de la app + gancho + Lanudo), sin capturas del video
             opciones = miniaturas_marca(self.carpeta, self.ficha, self.imagenes, self.guion, canal, max(n, 1))
         for i in range(n if not opciones else 0):
