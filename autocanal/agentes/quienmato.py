@@ -599,6 +599,41 @@ def _voz_detenida() -> str | None:
     return None
 
 
+def limpiar_disco() -> int:
+    """🧹 Borra del servidor los videos que ya están en YouTube (subidos y sin fecha futura) y lo que sobra de cada caso:
+    respaldos video-v1, render a medias y el audio limpio de tu narración. Se quedan guion, voz, fotos y miniatura
+    (pesan poco y sirven si se reedita). Regresa los bytes liberados."""
+    libre = 0
+
+    def quitar(f: Path) -> None:
+        nonlocal libre
+        try:
+            if f.is_dir():
+                libre += sum(x.stat().st_size for x in f.rglob("*") if x.is_file())
+                shutil.rmtree(f, ignore_errors=True)
+            elif f.exists():
+                libre += f.stat().st_size
+                f.unlink()
+        except OSError:
+            pass
+
+    for cid in estado()["casos"]:
+        c = caso(cid)
+        if not c or not c.get("url") or not c.get("hecho") or (c.get("reeditar") and not c.get("hecho")):
+            continue
+        if any((x or {}).get("estado") == "trabajando" for x in (c.get("pasos") or {}).values()):
+            continue
+        t = _hora_programada(c.get("programado"))
+        if t and t - time.time() > MARGEN_REEDITAR:
+            continue  # programado a futuro: se queda por si se reedita
+        d = carpeta(cid)
+        for nombre in ("video.mp4", "video-v1.mp4", "render-servidor", "narracion/limpia.wav"):
+            quitar(d / nombre)
+    if libre:
+        print(f"  · quién mató: 🧹 liberé {round(libre / 1024 ** 3, 2)} GB de videos que ya están en YouTube", flush=True)
+    return libre
+
+
 def _limpiar_voces_huerfanas() -> int:
     """🛑 Con la voz apagada o la oficina en pausa, cancela en la sala los «voz_clon» que sigan vivos (aunque el hilo que
     los esperaba haya muerto en un reinicio) y deja en «pendiente» la voz de los casos que se quedaron en «trabajando».
@@ -842,6 +877,7 @@ def _procesar_narracion(cid: str, origen: Path) -> None:
         _bitacora(cid, f"⚠️ No pude usar tu audio: {str(exc)[:200]}")
     finally:
         origen.unlink(missing_ok=True)
+        (ndir / "limpia.wav").unlink(missing_ok=True)  # ya quedó cortado por escenas; pesa mucho
 
 
 def _guion_txt(cid: str) -> Path | None:
@@ -2108,6 +2144,10 @@ def iniciar() -> None:
                 print(f"  · quién mató (miniaturas): {exc}", flush=True)
             if time.time() - _hilo.get("mi_voz_revision", 0) > 600:  # 🎙️ lo que falte pasar a tu voz
                 _hilo["mi_voz_revision"] = time.time()
+                try:  # 🧹 que el disco del servidor no se llene con videos que ya están en YouTube
+                    limpiar_disco()
+                except Exception as exc:  # noqa: BLE001
+                    print(f"  · quién mató (limpiar disco): {exc}", flush=True)
                 try:
                     _orden_desprogramar()
                 except Exception as exc:  # noqa: BLE001

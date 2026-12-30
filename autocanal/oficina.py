@@ -52,7 +52,7 @@ IDEAS_GUIA = config.env("IDEAS_GUIA")
 TIENDA_URL = config.env("TIENDA_URL", "http://127.0.0.1:8766").rstrip("/")
 # Sala de edición (tercera oficina): tus compus editan en lugar del servidor. Se entra por aquí en /sala/
 SALA_URL = config.env("SALA_URL", "http://127.0.0.1:8767").rstrip("/")
-LIMPIAR_DIAS = int(config.env("LIMPIAR_DIAS", "30") or 30)
+LIMPIAR_DIAS = int(config.env("LIMPIAR_DIAS", "2") or 2)  # 🧹 días que se guarda el video ya publicado
 # Tope de gasto en Claude por día (USD). Al llegar, los agentes paran y Paola te avisa. 0 = sin tope.
 LIMITE_DIARIO = float(config.env("LIMITE_DIARIO", "1") or 0)
 REANUDAR_MAX = 2
