@@ -15,6 +15,7 @@ import json
 import mimetypes
 import random
 import re
+import shutil
 import threading
 import time
 import uuid
@@ -815,11 +816,11 @@ class Oficina:
         for p in list(self.proyectos.values()):
             if p["estado"] == "publicado" and p.get("publicado_t", time.time()) < limite and not p.get("video_borrado"):
                 carpeta = config.SALIDA / p["id"]
-                for nombre in ("video.mp4", "subtitulos.srt"):
-                    (carpeta / nombre).unlink(missing_ok=True)
-                for sub in ("edicion", "audio"):
-                    for f in (carpeta / sub).glob("*") if (carpeta / sub).exists() else []:
-                        f.unlink(missing_ok=True)
+                for f in carpeta.glob("*.mp4"):  # video final y respaldos
+                    f.unlink(missing_ok=True)
+                (carpeta / "subtitulos.srt").unlink(missing_ok=True)
+                for sub in ("edicion", "audio", "remota", "clips"):  # pedazos de edición (con sus subcarpetas)
+                    shutil.rmtree(carpeta / sub, ignore_errors=True)
                 with self.lock:
                     p["video_borrado"] = True
                     self._tocar()
