@@ -1202,7 +1202,7 @@ class Oficina:
             return []
         nuevas = []
         try:
-            from agentes import buscador, canales
+            from agentes import buscador, buscar_web, canales
 
             if not canales.existe(CANAL_PRESTAMOS):
                 print("aviso: salieron anuncios de préstamos, pero no hay canal «fraudes» donde guardarlos")
@@ -1228,7 +1228,8 @@ class Oficina:
                 vistas.append({"nombre": nombre, "paquete": paquete})
                 try:
                     app = ({"app_id": paquete, "titulo": nombre, "fuera_de_play": paquete.startswith("web:")} if paquete
-                           else buscador.encontrar_app(nombre, set()) or buscador.fuera_de_play(nombre))
+                           else buscador.encontrar_app(nombre, set())
+                           or (None if buscar_web.sin_cuota() else buscador.fuera_de_play(nombre)))
                 except Exception as exc:  # noqa: BLE001 — una que falle no detiene a las demás
                     print(f"aviso: préstamo «{nombre}»: {exc}")
                     continue
@@ -1333,8 +1334,9 @@ class Oficina:
         return {"ok": True}
 
     def _probar_deseo(self, d: dict) -> None:
-        """⭐ → video: con su paquete se arma el proyecto directo; si solo hay nombre, Paola la busca."""
-        from agentes import buscador
+        """⭐ → video: con su paquete (si en Play Store sí es esa app) se arma el proyecto directo; si no, Paola la
+        busca por nombre."""
+        from agentes import buscador, buscar_web, playstore
 
         def descartar(motivo: str) -> None:
             with self.lock:
@@ -1351,18 +1353,39 @@ class Oficina:
             self.decir("productora", f"🐑 «{d['nombre']}» es de préstamos: no va en Apps, la reviso para Cuida Tu Lana.")
             self._ideas_de_prestamos([datos])
 
+        def ficha_de(paquete: str) -> dict:
+            if not paquete or paquete.startswith("web:"):
+                return {}
+            try:
+                return playstore.ficha(paquete) or {}
+            except Exception as exc:  # noqa: BLE001 — sin ficha se sigue con lo que ya se sabe
+                print(f"aviso: ficha de {paquete}: {exc}")
+                return {}
+
         if self._es_prestamo(d["nombre"], d.get("promesa") or "", d.get("paquete") or ""):
             return a_fraudes(d)
         if self._app_prohibida(d["nombre"], d.get("promesa") or "", d.get("paquete") or ""):
             return descartar(MOTIVO_PROHIBIDA)
         partes = self._partir_deseo(d["nombre"])
-        if not d.get("paquete") and len(partes) != 1:
-            return descartar("eran varias apps en una sola entrada")  # no se arma un «web:» con el nombre revuelto
         nombre = partes[0] if partes else d["nombre"]  # sin las notas del robot entre paréntesis
-        app = {"app_id": d["paquete"], "titulo": d["nombre"]} if d.get("paquete") else None
+        paquete = d.get("paquete") or ""
+        app = {"app_id": paquete, "titulo": d["nombre"]} if paquete else None
+        ficha = ficha_de(paquete)
+        # el paquete puede ser de otra app (dic 2026: «ReelMoney» traía el de un casino). Si no se supo el nombre,
+        # el deseo se llama como su paquete y no hay qué comparar
+        if (ficha.get("title") and not paquete.startswith(d["nombre"])
+                and not self._misma_app({"nombre": ficha["title"]}, nombre, "")):
+            print(f"aviso: deseo «{nombre}»: {paquete} es «{ficha['title']}»; la busco por nombre")
+            app, ficha = None, {}
+        if not app and len(partes) != 1:
+            return descartar("eran varias apps en una sola entrada")  # no se arma un «web:» con el nombre revuelto
         if not app:
             try:
-                app = buscador.encontrar_app(nombre, set()) or buscador.fuera_de_play(nombre)
+                app = buscador.encontrar_app(nombre, set())
+                if app:
+                    ficha = ficha_de(app["app_id"])
+                elif not buscar_web.sin_cuota():  # sin buscadores no se sabe si existe: no se inventa un «web:»
+                    app = buscador.fuera_de_play(nombre)
             except Exception as exc:  # noqa: BLE001
                 print(f"aviso: deseo {d['nombre']}: {exc}")
         if not app:
@@ -1371,9 +1394,11 @@ class Oficina:
                 self._tocar()
             self.decir("productora", f"No encontré «{d['nombre']}» de tu lista de deseos; la dejo marcada.")
             return
-        if self._es_prestamo(app.get("titulo") or "", "", app.get("app_id") or ""):  # ya se buscó: va con su paquete
-            return a_fraudes({**d, "nombre": app["titulo"], "paquete": app["app_id"]})
-        if self._app_prohibida(app.get("titulo") or "", "", app.get("app_id") or ""):
+        titulo = ficha.get("title") or app.get("titulo") or ""  # como se llama de verdad en Play Store
+        if self._es_prestamo(titulo, "", app.get("app_id") or ""):  # ya se buscó: va con su paquete
+            return a_fraudes({**d, "nombre": titulo, "paquete": app["app_id"]})
+        if (self._app_prohibida(titulo, "", app.get("app_id") or "")
+                or "casino" in (ficha.get("genre") or "").lower()):
             return descartar(MOTIVO_PROHIBIDA)
         self.iniciar_proyecto({"app_id": app["app_id"], "titulo": app["titulo"],
                                "angulo": f"Probé {app['titulo']}: ¿paga o es estafa?",
@@ -1839,6 +1864,8 @@ class Oficina:
             prod = canal.Produccion(app_id, con_web=True, desde=desde, notas=notas)
             if desde:
                 saltar = set(canal.DEPENDE) - prod.rehacer
+            if "guion" in saltar and not canal.leer_guion(prod.carpeta):  # guion viejo sin escenas: se escribe otra vez
+                saltar = set(saltar) - canal.afectadas("guion")
             for e in canal.ETAPAS:  # lo que ya está hecho solo se carga (el orden respeta dependencias)
                 if e in saltar:
                     prod.cargar(e)
@@ -2090,6 +2117,16 @@ class Oficina:
             threading.Thread(target=self._producir, args=(p["id"], p.get("notas", ""), None, hechas), daemon=True).start()
 
     def _fallo_proyecto(self, app_id: str, quien: str, exc: Exception) -> None:
+        import canal
+
+        if isinstance(exc, canal.GuionRechazado):  # 🚫 Gabi se negó: se descarta (en «error» se reintentaría cada hora)
+            with self.lock:
+                p = self.proyectos[app_id]
+                p["estado"], p["error"] = "descartado", str(exc)[:400]
+                self.log.append({"t": time.time(), "quien": quien, "texto": f"🚫 Descartado: {p['titulo']} ({p['error']})"})
+                self._tocar()
+            self.avisar_jefe(f"No hice {p['titulo']}: {p['error']}")
+            return
         with self.lock:
             p = self.proyectos[app_id]
             p["estado"], p["error"] = "error", str(exc)[:400]

@@ -174,6 +174,8 @@ def editar_en_sala(escenas: list[dict], ctx: dict, carpeta: Path, clips: list[st
 
     from . import canales, director, editor, efectos
 
+    if not escenas:  # si no, la compu entrega un video vacío y parece culpa suya
+        raise RuntimeError("El guion no tiene escenas")
     categoria = director.categoria_canal(canales.actual())
     # 🖥️ dónde pidió Miguel que se edite esta categoría (en la demo no hay sala: se edita aquí como siempre)
     regla = None if os.environ.get("AUTOCANAL_DEMO") else director.maquina(categoria)

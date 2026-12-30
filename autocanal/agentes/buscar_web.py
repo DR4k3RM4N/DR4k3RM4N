@@ -33,6 +33,12 @@ DESCANSO = 6 * 3600
 _descanso: dict[str, tuple[float, str]] = {}
 
 
+def sin_cuota() -> bool:
+    """¿Todos los buscadores que hay están descansando por falta de cuota o créditos?"""
+    provs = proveedores()
+    return bool(provs) and all(time.time() < _descanso.get(p, (0.0, ""))[0] for p in provs)
+
+
 def _pedir(prov: str, url: str, cuerpo: dict, espera: int = 30) -> requests.Response:
     """POST a Serper o Tavily. Si contesta con error, el mensaje trae lo que dijo (sin claves); si es por falta de
     cuota o créditos, ese proveedor descansa y no se le vuelve a llamar en ese rato."""

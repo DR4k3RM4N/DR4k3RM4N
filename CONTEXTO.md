@@ -134,6 +134,11 @@ fondo para llenar 16:9. Se automatizó:
   🐑 (dic 2026) Los anuncios de PRÉSTAMOS (`_es_prestamo`, o `es_prestamo` que marca Iván en `prueba.json`) ya no se
   descartan: `_ideas_de_prestamos` los guarda como ideas pendientes del canal `fraudes` (Cuida Tu Lana), sin repetir
   por nombre ni por paquete; los que ya estaban en la lista quedan en `a_fraudes`. El principal sigue sin préstamos.
+  (dic 2026, «ReelMoney» traía el paquete de un casino) `_probar_deseo` revisa la ficha de Play Store: si el paquete es
+  de otra app, la busca por nombre; si el título es prohibido o el género es Casino, la descarta.
+- **🚫 Guion rechazado** (dic 2026): un guion sin escenas no se guarda; con «NO PUBLICAR» lanza `canal.GuionRechazado` y
+  el proyecto queda `descartado` con su motivo (no se reintenta); si no, es error y al reintentar se escribe otra vez.
+  Los `guion.json` viejos sin escenas cuentan como si no existieran (`canal.leer_guion`).
 
 ## 3e. Miniaturas ilustradas (nov 2026)
 Estilo de Miguel para "Apps que sí pagan" (sus referencias: caricatura 2D vibrante, personaje expresivo con el cel,
@@ -774,7 +779,7 @@ afiliado/creador**. Lo que ya se sabe y lo que conviene:
   Los de "revision" + `cupo` ya están aprobados: la Bandeja no los cuenta (ni el numerito) y salen aparte en «⏳ En fila
   para YouTube»; el chip dice «En fila para YouTube»; director (`en_fila_youtube`), Paola y Telegram tampoco los
   cuentan como «esperan tu revisión». El estado interno no cambia (lo usa `_reintentar_cupo`).
-- **🔎 Si Serper y Tavily se quedan sin cuota**: descansan 6 h (`buscar_web._pedir`) y `buscar(respaldo=True)` busca con tu plan (`claude.buscar_con_plan`, WebSearch, nunca la API; `de="plan"` = resumen, no cita); `temas._completar_imagenes` saca imágenes de esas páginas y `_reintentar_busqueda` (cada 10 min) reintenta los trabados (3 veces, cada 6 h) y descarta repetidos.
+- **🔎 Si Serper y Tavily se quedan sin cuota**: descansan 6 h (`buscar_web._pedir`) y `buscar(respaldo=True)` busca con tu plan (`claude.buscar_con_plan`, WebSearch, nunca la API; `de="plan"` = resumen, no cita); `temas._completar_imagenes` saca imágenes de esas páginas y `_reintentar_busqueda` (cada 10 min) reintenta los trabados (3 veces, cada 6 h) y descarta repetidos. `encontrar_app` sigue con lo de Play Store si fallan; con `buscar_web.sin_cuota()` la cadena de anuncios no arma proyectos `web:`.
 - **🖥️ Varias ediciones a la vez por compu**: la compu manda `capacidad` (auto: 3 con NVENC, 2 con ≥12 hilos, 1; o
   `SALA_A_LA_VEZ`) y `libres`; la sala le asigna varios trabajos en `c["activos"]` y responde `trabajos` (lista); la
   compu corre cada uno en su hilo (`arrancar`). Sala/compu viejas siguen con un trabajo. El servidor ya no se lleva

@@ -144,7 +144,12 @@ def encontrar_app(nombre: str, hechas: set) -> dict | None:
         except Exception as exc:  # noqa: BLE001
             print(f"  aviso: no encontré {nombre} en Play Store: {exc}")
     if buscar_web.disponible():  # la búsqueda de Play Store falla seguido: buscar el enlace en Google
-        for app_id in buscar_web.ids_play_store(nombre)[:3]:
+        try:
+            ids = buscar_web.ids_play_store(nombre)[:3]
+        except Exception as exc:  # noqa: BLE001 — sin créditos en los buscadores se sigue con lo de Play Store
+            print(f"  aviso: no pude buscar «{nombre}» en Google: {exc}")
+            ids = []
+        for app_id in ids:
             if app_id in encontradas:
                 continue
             try:

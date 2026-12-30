@@ -33,6 +33,16 @@ def _leer(p: Path):
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
 
 
+class GuionRechazado(RuntimeError):
+    """Gabi se negó a escribir el guion («NO PUBLICAR»: casino, préstamos…). No es falla: no se reintenta."""
+
+
+def leer_guion(carpeta: Path) -> dict | None:
+    """El guion guardado; uno sin escenas (Gabi se negó o falló) cuenta como si no existiera."""
+    guion = _leer(carpeta / "guion.json")
+    return guion if guion and guion.get("escenas") else None
+
+
 def _guardar(p: Path, datos) -> None:
     p.write_text(json.dumps(datos, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
 
@@ -164,7 +174,7 @@ class Produccion:
     def guionizar(self) -> None:
         from agentes import guionista
 
-        self.guion = _leer(self.carpeta / "guion.json")
+        self.guion = leer_guion(self.carpeta)
         if self.guion is None or "guion" in self.rehacer:
             prueba = _leer(self.carpeta / "prueba.json") or {}
             info = []
@@ -182,7 +192,14 @@ class Produccion:
                 if largo:
                     minutos = max(3, min(8, round(largo / 60)))
                 notas = (notas + "\n\n" + guionista.SOLO_GRABACION).strip()
-            self.guion = guionista.escribir(self.ficha, self.expediente, info, minutos, notas)
+            guion = guionista.escribir(self.ficha, self.expediente, info, minutos, notas)
+            if not guion.get("escenas"):  # 🚫 sin escenas no se guarda ni se manda a editar
+                descripcion = " ".join((guion.get("descripcion") or "").split())
+                titulo = next(iter(guion.get("titulos") or []), "")
+                if any(re.match(r"\W*NO PUBLICAR", x, flags=re.I) for x in (descripcion, titulo)):
+                    raise GuionRechazado((descripcion or titulo)[:300])
+                raise RuntimeError("El guionista no escribió ninguna escena")
+            self.guion = guion
             _guardar(self.carpeta / "guion.json", self.guion)
 
     def narrar(self) -> None:
@@ -303,7 +320,7 @@ class Produccion:
             self.ficha, self.imagenes = _leer(c / "ficha.json"), _leer(c / "imagenes.json")
             self.expediente = _leer(c / "expediente.json")
         elif nombre == "guion":
-            self.guion = _leer(c / "guion.json")
+            self.guion = leer_guion(c)
         elif nombre == "miniatura":
             self.mini = c / "miniatura.jpg"
         elif nombre == "video":
