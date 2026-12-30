@@ -804,10 +804,72 @@ class Oficina:
                     self.limpiar()
                 if int(time.time() / 60) % 10 == 0:  # ⏳ videos esperando cupo de YouTube
                     self._reintentar_cupo()
+                    try:  # 🐑 una sola vez: miniaturas nuevas de Cuida Tu Lana en lo ya subido
+                        self._miniaturas_lana()
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"aviso: miniaturas de Cuida Tu Lana: {exc}")
                     self._reintentar_busqueda()  # 🔎 los que tronaron porque no servía la búsqueda en internet
                 self._reanudar_espera_compu()  # ⏸ videos esperando tu compu para editarse
             except Exception as exc:  # noqa: BLE001 — la agenda nunca debe morir
                 print(f"aviso: agenda: {exc}")
+
+    def _miniaturas_lana(self) -> None:
+        """🐑 Orden de una vez (Miguel, dic 2026): a los videos de Cuida Tu Lana ya subidos, desde el de MoneyMan,
+        se les cambia la miniatura (capturas del video) por la del diseño del canal (logo + nombre + gancho + Lanudo).
+        Avanza de a poco cada 10 min; los que fallan se reintentan; al terminar no vuelve a correr."""
+        import shutil as _sh
+
+        import canal as canal_mod
+        from agentes import canales, youtube
+
+        f = config.BASE / ("orden_miniaturas_lana_demo.json" if self.demo else "orden_miniaturas_lana.json")
+        orden = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {"hasta": time.time(), "hechos": []}
+        if orden.get("listo"):
+            return
+        fraudes = {c["id"] for c in canales.lista() if c.get("nicho") == "fraudes"}
+        with self.lock:
+            suyos = [p for p in self.proyectos.values()
+                     if p["estado"] == "publicado" and (p.get("publicado") or {}).get("youtube")
+                     and canal_mod._canal_de(p["id"]) in fraudes and (p.get("publicado_t") or 0) <= orden["hasta"]]
+        llave = lambda x: re.sub(r"[^a-z0-9]", "", str(x or "").lower())  # noqa: E731
+        mm = [p for p in suyos if "moneyman" in llave(p["id"]) or "moneyman" in llave(p.get("titulo"))]
+        desde = min((p.get("publicado_t") or 0) for p in mm) if mm else 0
+        pendientes = [p for p in suyos if (p.get("publicado_t") or 0) >= desde and p["id"] not in orden["hechos"]]
+        for p in pendientes[:6]:  # de a poco: YouTube limita los cambios de miniatura
+            carpeta = config.SALIDA / p["id"]
+            guion = json.loads((carpeta / "guion.json").read_text(encoding="utf-8")) if (carpeta / "guion.json").exists() else {}
+            leer = lambda n: json.loads((carpeta / n).read_text(encoding="utf-8")) if (carpeta / n).exists() else {}  # noqa: E731
+            if not guion:
+                orden["hechos"].append(p["id"])
+                continue
+            opciones = canal_mod.miniaturas_marca(carpeta, leer("ficha.json"), leer("imagenes.json"), guion,
+                                                   canal_mod._canal_de(p["id"]))
+            minis = leer("miniaturas.json") or {}
+            elegida = min(int(minis.get("elegida") or 0), len(opciones) - 1)  # la que va con el título publicado
+            if (carpeta / "miniatura.jpg").exists() and not (carpeta / "miniatura-captura.jpg").exists():
+                _sh.copyfile(carpeta / "miniatura.jpg", carpeta / "miniatura-captura.jpg")  # respaldo de la vieja
+            _sh.copyfile(carpeta / opciones[elegida]["archivo"], carpeta / "miniatura.jpg")
+            (carpeta / "miniaturas.json").write_text(json.dumps({**minis, "opciones": opciones, "elegida": elegida,
+                                                                  "razon": "Diseño de Cuida Tu Lana"}, ensure_ascii=False, indent=2),
+                                                     encoding="utf-8")
+            pub = p["publicado"]
+            try:
+                if not self.demo:
+                    youtube.poner_miniatura(pub["youtube"], carpeta / "miniatura.jpg", canal=pub.get("canal") or p.get("canal"))
+            except Exception as exc:  # noqa: BLE001 — se reintenta en la siguiente vuelta
+                print(f"aviso: miniatura nueva de {p.get('titulo')}: {exc}")
+                if "uploadRateLimitExceeded" in str(exc) or "rate" in str(exc).lower():
+                    break
+                continue
+            orden["hechos"].append(p["id"])
+            with self.lock:
+                self.log.append({"t": time.time(), "quien": "community", "texto": f"🖼️ Miniatura nueva: {p.get('titulo')}"})
+                self._tocar()
+        orden["listo"] = all(p["id"] in orden["hechos"] for p in pendientes)
+        f.write_text(json.dumps(orden, ensure_ascii=False, indent=2), encoding="utf-8")
+        if orden["listo"] and pendientes:
+            self.avisar_chat("community", f"🐑 Listo jefe: les cambié la miniatura a {len(orden['hechos'])} videos de "
+                                          "Cuida Tu Lana (logo y nombre de la app, sin capturas del video).")
 
     def limpiar(self) -> None:
         """Borra el video de los proyectos publicados hace más de LIMPIAR_DIAS (ya está en YouTube).

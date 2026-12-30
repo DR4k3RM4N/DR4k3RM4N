@@ -246,20 +246,9 @@ class Produccion:
         caps = self.imagenes.get("capturas") or []
         textos = [t for t in (self.guion.get("textos_miniatura") or []) if t.strip()] or [self.guion["texto_miniatura"]]
         opciones = []
-        paquetes = [p for p in (self.guion.get("paquetes") or []) if p.get("composicion")]
-        if canales.get(canal).get("nicho") == "fraudes" and paquetes:
-            # 🐑 fraudes: cada paquete con su composición (captura / cifra / mascota), no siempre la misma plantilla
-            from agentes import empaque
-            for i, paq in enumerate(paquetes[:max(n, 1)]):
-                p = self.carpeta / f"miniatura_{i + 1}.jpg"
-                comp = paq["composicion"]
-                cara = (str(canales.mascota(canal, paq.get("emocion_lanudo") or "asustado"))
-                        if canales.mascota(canal) else None)
-                graficos.miniatura(paq["texto_miniatura"], empaque.recortar_sello(paq.get("sello") or "")
-                                   or self.guion["sello_miniatura"], self.imagenes.get("icono"),
-                                   caps[i % len(caps)] if caps else None, p, spec, espejo=comp == "mascota",
-                                   cara_ruta=cara, composicion=comp)
-                opciones.append({"archivo": p.name, "texto": paq["texto_miniatura"]})
+        if canales.get(canal).get("nicho") == "fraudes":
+            # 🐑 fraudes: diseño propio del canal (logo + nombre de la app + gancho + Lanudo), sin capturas del video
+            opciones = miniaturas_marca(self.carpeta, self.ficha, self.imagenes, self.guion, canal, max(n, 1))
         for i in range(n if not opciones else 0):
             texto = textos[i % len(textos)]
             espejo = i >= len(textos) or (i == 1 and len(textos) == 1)
@@ -401,6 +390,59 @@ def _reporte(carpeta, ficha, exp, guion, entrada, video, mini) -> None:
     for i, e in enumerate(guion["escenas"], 1):
         l.append(f"{i}. _[{e['visual']} {e.get('indice', '')} {e.get('texto', '')}]_ {e['narracion']}")
     (carpeta / "REVISAR.md").write_text("\n".join(l), encoding="utf-8")
+
+
+def logo_app(carpeta: Path, ficha: dict | None, imagenes: dict | None) -> str | None:
+    """🏷️ El logo de verdad de la app: el de Play Store. En los temas (la imagen es un recorte de una foto de internet)
+    se busca la app por su nombre en Play Store; si no aparece, la miniatura lleva el nombre en vez del logo."""
+    from agentes import graficos, playstore
+
+    ficha, imagenes = ficha or {}, imagenes or {}
+    if not ficha.get("tema") and imagenes.get("icono") and Path(imagenes["icono"]).exists():
+        return imagenes["icono"]
+    guardado = carpeta / "img" / "logo_play.png"
+    if guardado.exists():
+        return str(guardado)
+    nombre = graficos.nombre_corto(ficha.get("title") or "")
+    llave = re.sub(r"[^a-z0-9]", "", nombre.lower())
+    if len(llave) < 3:
+        return None
+    try:
+        for r in playstore.buscar(nombre, n=5):
+            titulo = re.sub(r"[^a-z0-9]", "", str(r.get("title") or "").lower())
+            if titulo.startswith(llave) and r.get("icon"):
+                guardado.parent.mkdir(parents=True, exist_ok=True)
+                if playstore.descargar(r["icon"], guardado, 512):
+                    return str(guardado)
+                break
+    except Exception as exc:  # noqa: BLE001 — sin Play Store va el nombre
+        print(f"  · no encontré el logo de {nombre} en Play Store ({exc})", flush=True)
+    return None
+
+
+def miniaturas_marca(carpeta: Path, ficha: dict | None, imagenes: dict | None, guion: dict, canal: str,
+                     n: int = 3) -> list[dict]:
+    """🐑 Las opciones de miniatura de Cuida Tu Lana con el diseño del canal (una por paquete de empaque)."""
+    from agentes import canales, empaque, graficos
+
+    nombre = graficos.nombre_corto((ficha or {}).get("title") or "")
+    logo = logo_app(carpeta, ficha, imagenes)
+    paquetes = [p for p in (guion.get("paquetes") or []) if (p.get("texto_miniatura") or "").strip()]
+    if not paquetes:
+        textos = [t for t in (guion.get("textos_miniatura") or []) if t.strip()] or [guion.get("texto_miniatura") or nombre]
+        paquetes = [{"texto_miniatura": t, "sello": guion.get("sello_miniatura") or ""} for t in textos]
+    emociones = ("asustado", "enojado", "preocupado")
+    opciones = []
+    for i in range(n):
+        paq = paquetes[i % len(paquetes)]
+        emo = paq.get("emocion_lanudo") or emociones[i % 3]
+        cara = str(canales.mascota(canal, emo)) if canales.mascota(canal) else None
+        sello = empaque.recortar_sello(paq.get("sello") or "") or guion.get("sello_miniatura") or ""
+        p = carpeta / f"miniatura_{i + 1}.jpg"
+        graficos.miniatura_marca(nombre, paq["texto_miniatura"], sello, logo, p, cara, variante=i,
+                                 marca=canales.get(canal).get("nombre", "").upper() or "CUIDA TU LANA")
+        opciones.append({"archivo": p.name, "texto": paq["texto_miniatura"]})
+    return opciones
 
 
 def _canal_de(app_id: str) -> str:

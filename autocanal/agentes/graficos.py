@@ -441,3 +441,119 @@ def miniatura(texto: str, sello: str, icono_ruta: str | None, captura_ruta: str 
         d.rectangle([0, 0, MW - 1, MH - 1], outline=acento, width=16)
     img.convert("RGB").save(destino, quality=92)
     return destino
+
+
+# ---------------------------------------------------------------- 🐑 Cuida Tu Lana: miniatura de marca
+MARCA_FONDOS = [((14, 18, 40), (150, 12, 28)), ((150, 12, 28), (14, 18, 40)), ((10, 10, 14), (120, 70, 0))]
+
+
+def nombre_corto(titulo: str) -> str:
+    """«Vivus: Préstamos en línea» → «Vivus»; «MoneyMan - Préstamos» → «MoneyMan»."""
+    import re
+
+    t = re.split(r"\s*[:|–—-]\s+|\s*[:|]\s*", str(titulo or "").strip())[0].strip()
+    return " ".join(t.split()[:3])[:22]
+
+
+def _cinta(d, y: int, alto: int, ancho: int) -> None:
+    """Cinta de precaución (amarillo y negro en diagonal)."""
+    d.rectangle([0, y, ancho, y + alto], fill=AMARILLO)
+    paso = 46
+    for x in range(-alto, ancho + alto, paso * 2):
+        d.polygon([(x, y + alto), (x + paso, y + alto), (x + paso + alto, y), (x + alto, y)], fill=(15, 15, 15))
+
+
+def _alerta(d, cx: int, cy: int, lado: int) -> None:
+    """Triángulo de alerta amarillo con «!»."""
+    h = int(lado * 0.87)
+    pts = [(cx, cy - h // 2), (cx + lado // 2, cy + h // 2), (cx - lado // 2, cy + h // 2)]
+    d.polygon(pts, fill=(15, 15, 15))
+    m = max(6, lado // 12)
+    d.polygon([(cx, cy - h // 2 + m * 2), (cx + lado // 2 - m * 2, cy + h // 2 - m), (cx - lado // 2 + m * 2, cy + h // 2 - m)],
+              fill=AMARILLO)
+    f = fuente(int(lado * 0.55))
+    w = d.textlength("!", font=f)
+    d.text((cx - w / 2, cy - h // 2 + lado * 0.22), "!", font=f, fill=(15, 15, 15))
+
+
+def miniatura_marca(nombre: str, texto: str, sello: str, icono_ruta: str | None, destino: Path,
+                    cara_ruta: str | None = None, variante: int = 0, marca: str = "CUIDA TU LANA") -> Path:
+    """Miniatura con diseño propio del canal: logo de la app en tarjeta blanca, su nombre grande, el gancho
+    en amarillo, sello rojo, Lanudo y cinta de precaución. Nada de capturas del video.
+    `variante` 0/1/2 cambia lado y colores (para la prueba A/B)."""
+    MW, MH = 1280, 720
+    a, b = MARCA_FONDOS[variante % len(MARCA_FONDOS)]
+    img = Image.new("RGB", (MW, MH))
+    d = ImageDraw.Draw(img)
+    for y in range(MH):  # degradado diagonal
+        for x in range(0, MW, 8):
+            k = min(1.0, max(0.0, (x / MW) * 0.65 + (y / MH) * 0.35))
+            d.line([(x, y), (x + 8, y)], fill=tuple(int(a[i] + (b[i] - a[i]) * k) for i in range(3)))
+    izquierda = variante % 2 == 0
+    cinta = 58
+    tam = 380
+    cx = 60 + 40 + tam // 2 if izquierda else MW - 100 - tam // 2
+    cy = 300
+    # resplandor detrás del logo
+    glow = Image.new("RGBA", (MW, MH), (0, 0, 0, 0))
+    ImageDraw.Draw(glow).ellipse([cx - 300, cy - 300, cx + 300, cy + 300], fill=(255, 214, 10, 90))
+    img.paste(glow.filter(ImageFilter.GaussianBlur(70)), (0, 0), glow.filter(ImageFilter.GaussianBlur(70)))
+    d = ImageDraw.Draw(img)
+
+    # tarjeta blanca con el logo (o el nombre si no hay logo)
+    tarjeta = Image.new("RGBA", (tam, tam), (0, 0, 0, 0))
+    td = ImageDraw.Draw(tarjeta)
+    td.rounded_rectangle([0, 0, tam - 1, tam - 1], tam // 6, fill=(255, 255, 255, 255))
+    icono = abrir(icono_ruta)
+    if icono is not None:
+        lado = tam - 56
+        pieza = redondear(ImageOps.fit(icono, (lado, lado)), lado // 6)
+        tarjeta.paste(pieza, (28, 28), pieza)
+    else:
+        caja = (24, 24, tam - 24, tam - 24)
+        _texto_en_caja(td, (nombre or "?").upper(), caja, 120, (20, 20, 30), (20, 20, 30), False)
+    td.rounded_rectangle([0, 0, tam - 1, tam - 1], tam // 6, outline=ROJO, width=14)
+    ang = 6 if izquierda else -6
+    tarjeta = tarjeta.rotate(ang, expand=True, resample=Image.BICUBIC)
+    sombra = Image.new("RGBA", (tarjeta.width + 80, tarjeta.height + 80), (0, 0, 0, 0))
+    sombra.paste((0, 0, 0, 170), (40, 52), tarjeta)
+    sombra = sombra.filter(ImageFilter.GaussianBlur(18))
+    img.paste(sombra, (cx - sombra.width // 2, cy - sombra.height // 2 + 6), sombra)
+    img.paste(tarjeta, (cx - tarjeta.width // 2, cy - tarjeta.height // 2), tarjeta)
+    d = ImageDraw.Draw(img)
+    _alerta(d, cx + (tam // 2 - 10 if izquierda else -tam // 2 + 10), cy - tam // 2 + 10, 120)
+
+    # nombre de la app debajo del logo
+    if nombre and icono is not None:
+        _texto_en_caja(d, nombre.upper(), (cx - 260, cy + tam // 2 + 30, cx + 260, MH - cinta - 14), 96, BLANCO,
+                       (0, 0, 0), True)
+
+    # Lanudo asomándose en la orilla del texto
+    cara = abrir(cara_ruta)
+    zona = (cx + tam // 2 + 60, 40, MW - 40, MH - cinta - 20) if izquierda else (40, 40, cx - tam // 2 - 60, MH - cinta - 20)
+    if cara is not None:
+        h = 250
+        cara = cara.resize((int(cara.width * h / cara.height), h))
+        px = MW - cara.width - 10 if izquierda else 10
+        img.paste(cara, (px, MH - cinta - h + 30), cara)
+        zona = (zona[0], zona[1], zona[2] - (120 if izquierda else 0), zona[3] - 150)
+        if not izquierda:
+            zona = (zona[0] + 120, zona[1], zona[2], zona[3])
+    else:
+        zona = (zona[0], zona[1], zona[2], zona[3] - 110)
+
+    t = " ".join(str(texto or "").split()[:6]).upper()
+    color_texto = AMARILLO if variante != 2 else BLANCO
+    y_fin, _ = _texto_en_caja(d, t, zona, 150, color_texto, (0, 0, 0), True)
+    if sello:
+        _sello(d, sello.upper(), (zona[0], 0, zona[2], 0), min(MH - cinta - 110, y_fin + 18), ROJO)
+
+    # cinta de precaución con la marca del canal
+    _cinta(d, MH - cinta, cinta, MW)
+    f = fuente(34)
+    w = d.textlength(marca, font=f)
+    bx = (MW - w) / 2
+    d.rounded_rectangle([bx - 26, MH - cinta + 6, bx + w + 26, MH - 6], 14, fill=(15, 15, 15))
+    d.text((bx, MH - cinta + 10), marca, font=f, fill=AMARILLO)
+    img.convert("RGB").save(destino, quality=92)
+    return destino
